@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Poteto Prompt Translator · 土豆姐思维提示词翻译器</title>
+  <meta name="description" content="源自 Lauren Tan (@poteto) brainmaxxing 工程方法论的免 Key 提示词翻译器：将模糊大白话翻译为高密度术语锚点与实证验收指令。" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='34%25' cy='30%25' r='68%25'%3E%3Cstop offset='0%25' stop-color='%23f6e7d4'/%3E%3Cstop offset='55%25' stop-color='%23d89b72'/%3E%3Cstop offset='100%25' stop-color='%232e6b54'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='28' fill='url(%23g)'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles/tokens.css" />
+  <link rel="stylesheet" href="./styles/app.css" />
+</head>
+<body data-ui-mode="light">
+  <div class="studio-backdrop" aria-hidden="true"></div>
+  <div class="studio-wall-veil" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <!-- Top Floating Bar: True Optical Center (1fr auto 1fr) -->
+    <header class="top-bar" aria-label="主导航栏">
+      <div class="top-bar-left">
+        <div class="top-capsule brand-capsule">
+          <div class="orb-slot" title="Poteto WebGL2 Orb · 随输入与翻译状态响应">
+            <canvas id="poteto-orb" width="84" height="84" aria-hidden="true"></canvas>
+          </div>
+          <div class="brand-meta">
+            <h1 class="brand-title">Poteto Translator</h1>
+            <span class="brand-sub">@poteto · /no-prose 工程提示词翻译器</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="top-bar-center">
+        <div class="top-capsule" aria-label="输出语言与精炼度切换">
+          <div class="seg-control seg-pill" id="lang-seg" data-glider-group role="radiogroup" aria-label="输出语言">
+            <span class="seg-glider" aria-hidden="true"></span>
+            <button type="button" class="seg-btn is-active" data-lang="zh" role="radio" aria-checked="true">中文指令</button>
+            <button type="button" class="seg-btn" data-lang="en" role="radio" aria-checked="false">English</button>
+          </div>
+          <span class="capsule-divider" aria-hidden="true"></span>
+          <div class="seg-control seg-pill" id="depth-seg" data-glider-group role="radiogroup" aria-label="输出密度">
+            <span class="seg-glider" aria-hidden="true"></span>
+            <button type="button" class="seg-btn is-active" data-depth="concise" role="radio" aria-checked="true">精炼</button>
+            <button type="button" class="seg-btn" data-depth="deep" role="radio" aria-checked="false">深度</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="top-bar-right">
+        <div class="top-capsule">
+          <button type="button" class="capsule-btn" id="btn-principles">
+            <span>16 原则库</span>
+          </button>
+          <span class="capsule-divider" aria-hidden="true"></span>
+          <button type="button" class="capsule-btn" id="btn-api">
+            <span class="status-dot" id="api-status-dot" aria-hidden="true"></span>
+            <span id="api-btn-label">API 设置</span>
+          </button>
+          <span class="capsule-divider" aria-hidden="true"></span>
+          <button type="button" class="capsule-btn" id="btn-theme" aria-pressed="false" title="切换昼夜模式">
+            <span class="theme-label">夜色</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main One-Screen Dual-Column Workspace -->
+    <main class="workspace-grid">
+      <!-- Left Floating Island: Domain + Plain Input + Example Chips -->
+      <section class="glass-island" aria-label="大白话输入工作区">
+        <div class="glass-card">
+          <div class="card-header">
+            <span class="card-kicker"><span class="kicker-index">01</span> 场景路由 · Domain</span>
+            <span class="card-sub-hint">自动识别或手动锁定领域词库</span>
+          </div>
+          <div class="domain-bar" id="domain-bar" data-glider-group role="radiogroup" aria-label="领域选择"></div>
+        </div>
+
+        <div class="glass-card composer-card">
+          <div class="card-header">
+            <span class="card-kicker"><span class="kicker-index">02</span> 大白话需求 · Plain Request</span>
+            <div class="seg-control" id="engine-seg" data-glider-group role="radiogroup" aria-label="翻译引擎">
+              <span class="seg-glider" aria-hidden="true"></span>
+              <button type="button" class="seg-btn is-active" data-engine="offline" role="radio" aria-checked="true">免 Key 离线</button>
+              <button type="button" class="seg-btn" data-engine="llm" role="radio" aria-checked="false">LLM 深度</button>
+            </div>
+          </div>
+
+          <textarea
+            id="prompt-input"
+            class="prompt-textarea"
+            placeholder="输入你本来想对 AI 说的大白话，例如：帮我把这个页面改得高级一点、丝滑一点，别像 AI 写的模板……"
+            spellcheck="false"
+            aria-label="输入大白话需求"
+          ></textarea>
+
+          <div class="pinned-bar" id="pinned-bar" hidden></div>
+
+          <div class="composer-footer">
+            <div class="composer-meta">
+              <span id="char-count">0 字</span>
+              <span>·</span>
+              <span>源自 Lauren Tan (@poteto)</span>
+            </div>
+            <div class="composer-actions">
+              <button type="button" class="ui-btn ui-btn-sm" id="btn-clear">清空</button>
+              <button type="button" class="ui-btn ui-btn-primary" id="btn-translate">
+                <span>立即翻译</span>
+                <span class="kbd-hint">⌘↵</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="glass-card">
+          <div class="card-header">
+            <span class="card-kicker"><span class="kicker-index">03</span> 一键体验样例 · Presets</span>
+            <span class="card-sub-hint">覆盖 5 大高频场景与架构重构</span>
+          </div>
+          <div class="examples-grid" id="examples-grid"></div>
+        </div>
+      </section>
+
+      <!-- Right Floating Island: Diagnosis + Anchors + Prompt + Proof -->
+      <section class="glass-island" aria-label="工程级提示词输出区">
+        <div class="glass-card diagnosis-card">
+          <div class="card-header">
+            <span class="card-kicker"><span class="kicker-index">04</span> 意图诊断与原则路由 · Routing</span>
+            <span class="card-sub-hint">点击原则胶囊可直达速查释义</span>
+          </div>
+
+          <div class="metrics-hairline" aria-label="翻译对比指标">
+            <div class="metric-cell">
+              <span class="metric-label">命中领域</span>
+              <span class="metric-value" id="metric-domain">自动识别</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">字数变化</span>
+              <span class="metric-value is-mono" id="metric-ratio">0 → 0</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">信噪比估算</span>
+              <span class="metric-value is-mono" id="metric-signal">--</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">当前引擎</span>
+              <span class="metric-value" id="metric-mode">离线高精</span>
+            </div>
+          </div>
+
+          <p class="diagnosis-line" id="diagnosis-line">输入大白话后，自动识别模糊词并匹配 @poteto 六大思维招式与十六条工程原则。</p>
+
+          <div class="capsule-strip" id="matched-capsules"></div>
+          <div class="anchor-row" id="anchor-row" aria-label="专业术语锚点替换"></div>
+        </div>
+
+        <div class="glass-card output-card">
+          <div class="output-toolbar">
+            <span class="card-kicker"><span class="kicker-index">05</span> 精炼工程提示词 · Translated Spec</span>
+            <div class="output-tools-right">
+              <button type="button" class="ui-btn ui-btn-sm" id="btn-share">导出对比图卡</button>
+              <button type="button" class="ui-btn ui-btn-sm ui-btn-primary" id="btn-copy">一键复制</button>
+            </div>
+          </div>
+          <div class="engine-banner" id="engine-banner" hidden></div>
+          <pre class="prompt-output-box" id="prompt-output" tabindex="0"></pre>
+        </div>
+
+        <div class="glass-card">
+          <div class="card-header">
+            <span class="card-kicker"><span class="kicker-index">06</span> 实证验收清单 · What Usually Lies</span>
+            <button type="button" class="ui-btn ui-btn-sm" id="btn-copy-proof">复制清单</button>
+          </div>
+          <ul class="proof-list" id="proof-list"></ul>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Backdrop -->
+  <div class="overlay-backdrop" id="overlay-backdrop"></div>
+
+  <!-- 16 @poteto Principles Slide-Over Drawer (Single-Slab 4-Layer Liquid Glass) -->
+  <aside class="principles-drawer" id="principles-drawer" aria-hidden="true" aria-label="16 条 @poteto 工程原则速查抽屉">
+    <div class="lg-overlay-glass" aria-hidden="true">
+      <div class="lg-overlay-frost"></div>
+      <div class="lg-overlay-bevel"></div>
+    </div>
+    <div class="lg-lens-scrim" aria-hidden="true"></div>
+    <div class="lg-lens-rim" aria-hidden="true"></div>
+
+    <div class="drawer-content">
+      <div class="drawer-head">
+        <div>
+          <h2 class="drawer-title">@poteto 16 条一手工程原则</h2>
+          <p class="drawer-sub">来源：Lauren Tan · poteto/brainmaxxing/brain/principles</p>
+        </div>
+        <button type="button" class="modal-btn" data-close-overlay>关闭</button>
+      </div>
+
+      <div class="drawer-search-box">
+        <input
+          type="search"
+          id="drawer-search"
+          class="drawer-input"
+          placeholder="搜索原则关键词、slug 或反模式（如 legacy / 重试 / 减法 / 幂等）"
+          aria-label="检索 16 条工程原则"
+        />
+        <div class="drawer-filter-row" id="drawer-filter-row"></div>
+      </div>
+
+      <div class="principles-list" id="principles-list"></div>
+    </div>
+  </aside>
+
+  <!-- API Settings Modal (Single-Slab 4-Layer Liquid Glass) -->
+  <section class="glass-modal" id="api-modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="api-modal-title">
+    <div class="lg-overlay-glass" aria-hidden="true">
+      <div class="lg-overlay-frost"></div>
+      <div class="lg-overlay-bevel"></div>
+    </div>
+    <div class="lg-lens-scrim" aria-hidden="true"></div>
+    <div class="lg-lens-rim" aria-hidden="true"></div>
+
+    <div class="modal-content">
+      <div class="modal-head">
+        <h2 class="modal-title" id="api-modal-title">外部 LLM 深度引擎设置（可选）</h2>
+        <button type="button" class="modal-btn" data-close-overlay>关闭</button>
+      </div>
+
+      <div class="modal-card">
+        <span class="field-label">快捷填充兼容服务商</span>
+        <div class="preset-row" id="preset-row">
+          <button type="button" class="modal-btn" data-preset="deepseek">DeepSeek</button>
+          <button type="button" class="modal-btn" data-preset="qwen">通义千问</button>
+          <button type="button" class="modal-btn" data-preset="openai">OpenAI</button>
+          <button type="button" class="modal-btn" data-preset="ollama">Ollama 本地</button>
+        </div>
+      </div>
+
+      <div class="modal-card">
+        <div class="field-group">
+          <label class="field-label" for="api-base-url">OpenAI 兼容 Base URL</label>
+          <input id="api-base-url" class="modal-input" type="url" placeholder="https://api.deepseek.com/v1" />
+        </div>
+        <div class="field-grid">
+          <div class="field-group">
+            <label class="field-label" for="api-model">模型名称 (Model)</label>
+            <input id="api-model" class="modal-input" type="text" placeholder="deepseek-chat" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="api-key">API Key（本地 Ollama 可留空）</label>
+            <input id="api-key" class="modal-input" type="password" placeholder="sk-..." autocomplete="off" />
+          </div>
+        </div>
+        <p class="privacy-note">
+          隐私说明：API Key 仅保存在当前浏览器的 localStorage 中，由浏览器直连你填写的接口地址，不会上传至任何第三方中转服务器；请求失败或超时时会自动降级至免 Key 离线引擎。
+        </p>
+      </div>
+
+      <div class="modal-foot">
+        <button type="button" class="modal-btn" id="btn-api-clear">清空 Key</button>
+        <div class="modal-foot-right">
+          <button type="button" class="modal-btn" data-close-overlay>取消</button>
+          <button type="button" class="modal-btn is-primary" id="btn-api-save">保存配置</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Share Card Export Modal (Single-Slab 4-Layer Liquid Glass) -->
+  <section class="glass-modal modal-wide" id="share-modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="share-modal-title">
+    <div class="lg-overlay-glass" aria-hidden="true">
+      <div class="lg-overlay-frost"></div>
+      <div class="lg-overlay-bevel"></div>
+    </div>
+    <div class="lg-lens-scrim" aria-hidden="true"></div>
+    <div class="lg-lens-rim" aria-hidden="true"></div>
+
+    <div class="modal-content">
+      <div class="modal-head">
+        <h2 class="modal-title" id="share-modal-title">导出高清对比图卡（2x Retina PNG）</h2>
+        <button type="button" class="modal-btn" data-close-overlay>关闭</button>
+      </div>
+
+      <div class="modal-card">
+        <div class="output-toolbar">
+          <div class="seg-control" id="share-ratio-seg" data-glider-group role="radiogroup" aria-label="图卡画幅">
+            <span class="seg-glider" aria-hidden="true"></span>
+            <button type="button" class="seg-btn is-active" data-ratio="3:4" role="radio" aria-checked="true">3:4 小红书竖版</button>
+            <button type="button" class="seg-btn" data-ratio="16:9" role="radio" aria-checked="false">16:9 横版对比</button>
+          </div>
+          <span class="card-sub-hint" id="share-meta-text">PNG · 1200 × 1600px</span>
+        </div>
+
+        <div class="share-preview-stage">
+          <img id="share-preview-img" class="share-preview-img" alt="大白话与土豆姐思维翻译对比图卡预览" />
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <span class="card-sub-hint">自动同步当前日间/黑夜主题与中/英文输出</span>
+        <div class="modal-foot-right">
+          <button type="button" class="modal-btn" data-close-overlay>返回</button>
+          <button type="button" class="modal-btn is-primary" id="btn-download-share">下载高清 PNG</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Toast -->
+  <div class="toast-pill" id="toast-pill" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

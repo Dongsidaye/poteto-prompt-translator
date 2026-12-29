@@ -1,0 +1,200 @@
+/* ==========================================================================
+   Poteto Prompt Translator — Apple Liquid Glass Dual-Mode Design Tokens
+   - 日间默认：Starlight 暖白画廊 (#F6F3EC) + 轻盈薄晶 (Thin Crystal)
+   - 黑夜模式：暖曜石黑 (#161615) + 暖焦散微透玻璃
+   - 严格同心圆角阶梯：R_inner = max(0, R_outer - padding)
+   ========================================================================== */
+
+:root {
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+    "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Helvetica Neue", sans-serif;
+  --font-serif: "New York", "Iowan Old Style", "Songti SC", "STSong", Georgia, serif;
+  --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Strict Concentric Corner Ladder (Unified standard circular arcs) */
+  --r-island: 28px;        /* 外层浮岛 (padding: 10px) */
+  --r-card: 18px;          /* 28 - 10 = 18px 卡片容器 (padding: 8px) */
+  --r-ctrl: 10px;          /* 18 - 8  = 10px 卡片内全部控件：输入/按钮/芯片/分段轨/输出盒 */
+  --r-ctrl-in: 6px;        /* 10 - 4  = 6px  控件内部嵌套项（滑块/小标签/内嵌按钮） */
+
+  --r-menu: 22px;          /* 弹出层/抽屉浮板 (padding: 8px) */
+  --r-menu-item: 14px;     /* 22 - 8  = 14px 抽屉内卡片 (padding: 8px / 8px 10px) */
+  --r-menu-in: 6px;        /* 14 - 8  = 6px  抽屉卡片内小控件与头部按钮 */
+
+  --r-modal: 28px;         /* 模态弹窗 (padding: 12px) */
+  --r-modal-card: 16px;    /* 28 - 12 = 16px 弹窗分组卡 (padding: 8px) */
+  --r-modal-ctrl: 8px;     /* 16 - 8  = 8px  弹窗内输入框/按钮 */
+
+  --r-pill: 999px;         /* 仅用于顶栏 44px 独立浮动胶囊 (pad 5px -> 34px 胶囊按钮) */
+
+  /* Apple Physical Damped Spring Timing Functions */
+  --spring-snappy: linear(
+    0, 0.012 1.8%, 0.052 3.8%, 0.21 8.2%, 0.56 15.5%,
+    0.84 22.8%, 0.99 29.5%, 1.045 36%, 1.04 43%,
+    1.015 52%, 0.996 63%, 0.998 78%, 1
+  );
+  --spring-fluid: linear(
+    0, 0.008 1.5%, 0.036 3.5%, 0.16 7.5%, 0.44 14%,
+    0.73 21%, 0.92 28.5%, 1.015 36.5%, 1.032 43.5%,
+    1.018 52%, 1.001 64%, 0.999 80%, 1
+  );
+  --spring-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Light Studio Golden Calibration (76% veil / 84% island clarity / 62% overlay) */
+  --wall-veil-alpha: 0.76;
+  --glass-scrim-scale: 0.41;
+  --overlay-alpha: 0.58;
+  --overlay-blur: 14px;
+  --ov-bevel: 6px;
+
+  /* Light Mode — Warm Starlight Gallery (#F6F3EC) */
+  --bg-canvas: #f6f3ec;
+  --bg-ambient-1: rgba(235, 224, 204, 0.72);
+  --bg-ambient-2: rgba(217, 226, 222, 0.48);
+  --bg-ambient-3: rgba(244, 232, 214, 0.65);
+  --wall-veil-rgb: 246, 243, 236;
+
+  --island-bg: rgba(255, 253, 249, 0.54);
+  --island-border: rgba(255, 255, 255, 0.82);
+  --island-rim: linear-gradient(
+    138deg,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(255, 249, 238, 0.42) 28%,
+    rgba(255, 255, 255, 0.14) 56%,
+    rgba(255, 244, 228, 0.62) 100%
+  );
+  --island-shadow:
+    0 14px 38px rgba(28, 24, 18, 0.075),
+    0 2px 8px rgba(28, 24, 18, 0.04);
+  --slab-inner:
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.92),
+    inset 0.5px 0 1px rgba(255, 255, 255, 0.52),
+    inset 0 -1px 2px rgba(28, 24, 18, 0.05);
+
+  --card-bg: rgba(255, 254, 251, 0.62);
+  --card-bg-elevated: rgba(255, 255, 255, 0.78);
+  --card-border: rgba(28, 24, 18, 0.085);
+  --card-highlight: rgba(255, 255, 255, 0.88);
+  --card-sheen: rgba(255, 248, 236, 0.58);
+
+  --lens-scrim-menu: rgba(249, 246, 240, var(--overlay-alpha));
+  --rim-grad: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.82) 0%,
+    rgba(246, 237, 222, 0.34) 26%,
+    rgba(255, 255, 255, 0.10) 54%,
+    rgba(255, 249, 238, 0.56) 100%
+  );
+
+  /* Text Hierarchy (Pure Neutral Ink) */
+  --text-1: #1d1d1f;
+  --text-2: rgba(29, 29, 31, 0.72);
+  --text-3: rgba(29, 29, 31, 0.50);
+  --text-invert: #faf8f4;
+
+  /* Controls & Interactive States */
+  --ctrl-bg: rgba(255, 255, 255, 0.64);
+  --ctrl-hover: rgba(255, 255, 255, 0.92);
+  --ctrl-border: rgba(28, 24, 18, 0.11);
+  --ctrl-border-strong: rgba(28, 24, 18, 0.22);
+  --input-bg: rgba(255, 255, 255, 0.76);
+  --track-bg: rgba(28, 24, 18, 0.055);
+  --glider-bg: rgba(255, 255, 255, 0.96);
+  --glider-shadow: 0 2px 8px rgba(28, 24, 18, 0.09), 0 0.5px 1px rgba(28, 24, 18, 0.06);
+  --divider: rgba(28, 24, 18, 0.085);
+
+  /* Accent (Restrained Warm Terracotta / Deep Graphite + Studio Sage) */
+  --accent: #1d1d1f;
+  --accent-hover: #313134;
+  --accent-warm: #a65d37;
+  --accent-warm-soft: rgba(166, 93, 55, 0.11);
+  --accent-warm-border: rgba(166, 93, 55, 0.26);
+  --accent-sage: #2e6b54;
+  --accent-sage-soft: rgba(46, 107, 84, 0.10);
+  --accent-sage-border: rgba(46, 107, 84, 0.24);
+  --accent-slate: #3d5a73;
+  --accent-slate-soft: rgba(61, 90, 115, 0.10);
+  --accent-slate-border: rgba(61, 90, 115, 0.24);
+  --danger: #b53a2d;
+  --danger-soft: rgba(181, 58, 45, 0.10);
+
+  --ripple-color: rgba(28, 24, 18, 0.14);
+  --ripple-color-on-accent: rgba(255, 255, 255, 0.28);
+  --scrim-backdrop: rgba(28, 24, 18, 0.22);
+}
+
+/* Dark Mode — Warm Obsidian (#161615) */
+body[data-ui-mode="dark"] {
+  --bg-canvas: #161615;
+  --bg-ambient-1: rgba(94, 72, 52, 0.22);
+  --bg-ambient-2: rgba(54, 74, 68, 0.18);
+  --bg-ambient-3: rgba(78, 62, 48, 0.20);
+  --wall-veil-rgb: 22, 22, 21;
+  --overlay-alpha: 0.68;
+
+  --island-bg: rgba(30, 29, 27, 0.62);
+  --island-border: rgba(255, 248, 238, 0.12);
+  --island-rim: linear-gradient(
+    138deg,
+    rgba(255, 248, 238, 0.34) 0%,
+    rgba(255, 232, 206, 0.12) 28%,
+    rgba(255, 255, 255, 0.03) 56%,
+    rgba(255, 235, 212, 0.18) 100%
+  );
+  --island-shadow:
+    0 18px 46px rgba(0, 0, 0, 0.48),
+    0 2px 10px rgba(0, 0, 0, 0.28);
+  --slab-inner:
+    inset 0 1px 1.2px rgba(255, 248, 238, 0.22),
+    inset 0.5px 0 1px rgba(255, 240, 224, 0.09),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.32);
+
+  --card-bg: rgba(255, 250, 242, 0.048);
+  --card-bg-elevated: rgba(255, 250, 242, 0.075);
+  --card-border: rgba(255, 248, 238, 0.10);
+  --card-highlight: rgba(255, 248, 238, 0.18);
+  --card-sheen: rgba(255, 232, 206, 0.14);
+
+  --lens-scrim-menu: rgba(24, 23, 22, var(--overlay-alpha));
+  --rim-grad: linear-gradient(
+    135deg,
+    rgba(255, 248, 238, 0.38) 0%,
+    rgba(255, 232, 206, 0.13) 26%,
+    rgba(255, 255, 255, 0.03) 54%,
+    rgba(255, 232, 206, 0.20) 100%
+  );
+
+  --text-1: rgba(248, 245, 239, 0.95);
+  --text-2: rgba(235, 229, 220, 0.72);
+  --text-3: rgba(214, 206, 196, 0.48);
+  --text-invert: #161615;
+
+  --ctrl-bg: rgba(255, 250, 242, 0.07);
+  --ctrl-hover: rgba(255, 250, 242, 0.14);
+  --ctrl-border: rgba(255, 248, 238, 0.13);
+  --ctrl-border-strong: rgba(255, 248, 238, 0.26);
+  --input-bg: rgba(12, 12, 11, 0.44);
+  --track-bg: rgba(255, 250, 242, 0.075);
+  --glider-bg: rgba(255, 248, 238, 0.18);
+  --glider-shadow: 0 2px 10px rgba(0, 0, 0, 0.34), inset 0 0.5px 0 rgba(255, 248, 238, 0.26);
+  --divider: rgba(255, 248, 238, 0.10);
+
+  --accent: #f3eee6;
+  --accent-hover: #ffffff;
+  --accent-warm: #e09a6f;
+  --accent-warm-soft: rgba(224, 154, 111, 0.14);
+  --accent-warm-border: rgba(224, 154, 111, 0.32);
+  --accent-sage: #73c2a1;
+  --accent-sage-soft: rgba(115, 194, 161, 0.13);
+  --accent-sage-border: rgba(115, 194, 161, 0.30);
+  --accent-slate: #8fb3d4;
+  --accent-slate-soft: rgba(143, 179, 212, 0.13);
+  --accent-slate-border: rgba(143, 179, 212, 0.30);
+  --danger: #e57368;
+  --danger-soft: rgba(229, 115, 104, 0.14);
+
+  --ripple-color: rgba(255, 248, 238, 0.16);
+  --ripple-color-on-accent: rgba(22, 22, 21, 0.22);
+  --scrim-backdrop: rgba(0, 0, 0, 0.52);
+}
