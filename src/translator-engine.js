@@ -294,88 +294,115 @@ function buildDiagnosisEn(clean, domain, moves, principles, primaryMove, seconda
   return `Classified under ${domain.en}. Original phrasing leaves room for vague defaults or unverified claims; routed to ${moveNames} with ${principles.length} @poteto structural principles.`;
 }
 
-/** Build crisp /no-prose Chinese prompt */
+/** Build structured /no-prose Chinese prompt explicitly mapped 1:1 to matched M1–M6 moves */
 function buildPromptZh({ clean, domain, moves, principles, anchors, proofList, depth }) {
-  const isInterviewFirst = moves[0]?.id === 'interview';
   const anchorLines = anchors.map((a) => `- 「${a.raw}」→ ${a.zh}`).join('\n');
   const principleLines = principles
-    .map((p) => `- [${p.en}] ${p.promptAnchorZh}`)
+    .map((p) => `- [#${String(p.number).padStart(2, '0')} ${p.en}] ${p.promptAnchorZh}`)
     .join('\n');
   const proofLines = proofList
     .slice(0, depth === 'deep' ? 4 : 3)
-    .map((item) => `- 防伪证（${item.lie}）：${item.check}`)
+    .map((item) => `- 防「${item.lie}」：${item.check}`)
     .join('\n');
 
-  const firstGate = isInterviewFirst
-    ? '先别给大而全方案：每次只问我 1 个最影响结果的高杠杆问题（附推荐默认值），等我回答后再收敛方案并列出本期不做的 Non-goals。'
-    : '先别改任何代码：先用你自己的话复述你认为我的目标是什么、我要解决什么问题（Restate in your own words），标出隐含前提与歧义，我确认后再动手。';
+  const sections = [`目标（/no-prose · ${domain.zh}）：${clean}`];
+  const hasMove = (id) => moves.some((m) => m.id === id);
 
-  const coreLines = [
-    `目标（/no-prose · ${domain.zh}）：${clean}`,
-    '',
-    '用专业术语替换模糊词（/reframe）：',
-    anchorLines,
-    '',
-    '真实约束（@poteto 落位，不写死具体实现路径，产品偏好留给我拍板）：',
-    `- ${firstGate}`,
-    principleLines,
-    '',
-    '完成判定 & 实证证据（Prove It Works · Be empirical，禁拿构建日志或口头完成交差）：',
-    proofLines,
-  ];
+  for (const m of moves) {
+    if (m.id === 'reframe') {
+      sections.push(`[${m.code} ${m.zh} · Reframe]\n把原话里的模糊词落位为可执行专业锚点：\n${anchorLines}`);
+    } else if (m.id === 'subtract') {
+      sections.push(`[${m.code} ${m.zh} · Subtract /no-prose]\n先删再改，绝不叠床架屋：\n${principleLines}`);
+    } else if (m.id === 'restate') {
+      sections.push(
+        `[${m.code} ${m.zh} · In Your Own Words]\nRestate in your own words what you think my goals are and what problem I'm trying to solve. Don't change any code yet.\n（动手前先用 ≤3 条复述目标、隐含前提与不改范围，等我确认后再改。）`
+      );
+    } else if (m.id === 'interview') {
+      sections.push(
+        `[${m.code} ${m.zh} · Reverse Interview]\nInterview me one high-leverage question at a time (with recommended defaults) before proposing a spec.\n（先别出大而全方案，每次只问 1 个最影响结果的关键问题，并列本期砍掉的 Non-goals。）`
+      );
+    } else if (m.id === 'delusional') {
+      sections.push(
+        `[${m.code} ${m.zh} · Delusional Goal]\n在不破坏核心功能前提下按第一性原理重设计：若要求复杂度砍半或关键链路提速 10x，给出 2 套底层方案对比，不要在旧补丁上小修小补。`
+      );
+    } else if (m.id === 'empirical') {
+      sections.push(
+        `[${m.code} ${m.zh} · Prove It Works]\nApply Prove It Works. Be empirical. 禁止拿编译通过或口头宣称交差：\n${proofLines}`
+      );
+    }
+  }
+
+  // Always guarantee an explicit [M3 实证验收] section even if M3 wasn't in top-3 moves
+  if (!hasMove('empirical')) {
+    sections.push(
+      `[M3 实证验收 · Prove It Works]\nBe empirical. 禁止口头宣称“已完成”，必须附真实可观测证据：\n${proofLines}`
+    );
+  }
+  if (!hasMove('subtract') && principles.length) {
+    sections.push(`[关联 @poteto 工程原则]\n${principleLines}`);
+  }
 
   if (depth === 'deep') {
-    coreLines.push(
-      '',
-      '结构化输出要求：',
-      '- 先列「先删掉什么（Subtract Before You Add）」，再做最小改动。',
-      '- 存在 2 种以上解法时，直接做可运行原型并排截图/跑数据对比，让我从跑起来的东西里选。'
+    sections.push(
+      '结构化输出要求：\n- 先列「先删掉什么（Subtract Before You Add）」，再做最小改动。\n- 存在 2 种以上解法时，先做可切换原型并附截图/实测数据让我拍板（不写死偏好细节）。'
     );
   }
 
-  return coreLines.join('\n');
+  return sections.join('\n\n');
 }
 
-/** Build crisp /no-prose English prompt aligned with pstack 02-poteto-mode.md */
+/** Build structured /no-prose English prompt explicitly mapped 1:1 to matched M1–M6 moves */
 function buildPromptEn({ clean, domain, moves, principles, anchors, proofList, depth }) {
-  const isInterviewFirst = moves[0]?.id === 'interview';
   const anchorLines = anchors.map((a) => `- "${a.raw}" -> ${a.en}`).join('\n');
   const principleLines = principles
-    .map((p) => `- [${p.en}] ${p.promptAnchorEn}`)
+    .map((p) => `- [#${String(p.number).padStart(2, '0')} ${p.en}] ${p.promptAnchorEn}`)
     .join('\n');
   const proofLines = proofList
     .slice(0, depth === 'deep' ? 4 : 3)
     .map((item) => `- Guard against "${item.lie}": ${item.check}`)
     .join('\n');
 
-  const firstGate = isInterviewFirst
-    ? 'Interview me one high-leverage question at a time (with recommended defaults), wait for my answers, and list explicit V1 non-goals before proposing a plan.'
-    : "Restate in your own words what you think my goals are and what problem I'm trying to solve. Don't change any code yet.";
+  const sections = [`Goal (/no-prose · ${domain.en}): ${clean}`];
+  const hasMove = (id) => moves.some((m) => m.id === id);
 
-  const coreLines = [
-    `Goal (/no-prose · ${domain.en}): ${clean}`,
-    '',
-    'Reframe vague words with concrete terms:',
-    anchorLines,
-    '',
-    'Real constraints (leave "the how" open; leave product/taste choices to me):',
-    `- ${firstGate}`,
-    principleLines,
-    '',
-    'Done check & empirical proof (Prove It Works — real output, not build logs):',
-    proofLines,
-  ];
+  for (const m of moves) {
+    if (m.id === 'reframe') {
+      sections.push(`[${m.code} ${m.en}]\nReplace vague words with concrete domain anchors:\n${anchorLines}`);
+    } else if (m.id === 'subtract') {
+      sections.push(`[${m.code} ${m.en}]\nSubtract before adding; remove dead paths & slop first:\n${principleLines}`);
+    } else if (m.id === 'restate') {
+      sections.push(
+        `[${m.code} ${m.en}]\nRestate in your own words what you think my goals are and what problem I'm trying to solve. Don't change any code yet.`
+      );
+    } else if (m.id === 'interview') {
+      sections.push(
+        `[${m.code} ${m.en}]\nInterview me one high-leverage question at a time (with recommended defaults) and list explicit V1 non-goals before drafting a plan.`
+      );
+    } else if (m.id === 'delusional') {
+      sections.push(
+        `[${m.code} ${m.en}]\nRedesign from first principles without breaking core behavior: how would you cut complexity in half or make the critical path 10x faster? Compare 2 foundational designs before coding.`
+      );
+    } else if (m.id === 'empirical') {
+      sections.push(
+        `[${m.code} ${m.en}]\nApply Prove It Works. Be empirical. Show real output, not build logs:\n${proofLines}`
+      );
+    }
+  }
+
+  if (!hasMove('empirical')) {
+    sections.push(`[M3 Be Empirical]\nApply Prove It Works. Be empirical:\n${proofLines}`);
+  }
+  if (!hasMove('subtract') && principles.length) {
+    sections.push(`[@poteto Principles]\n${principleLines}`);
+  }
 
   if (depth === 'deep') {
-    coreLines.push(
-      '',
-      'Output Contract:',
-      '- State what to subtract/delete before adding anything new.',
-      '- Where multiple designs exist, prototype 2–3 competing options behind a switcher and show screenshots/numbers so I can pick from things that run.'
+    sections.push(
+      'Output Contract:\n- State what to subtract/delete before adding anything new.\n- Prototype 2–3 competing options behind a switcher and send screenshots/numbers so I can pick from things that run.'
     );
   }
 
-  return coreLines.join('\n');
+  return sections.join('\n\n');
 }
 
 /** Compute signal-to-noise and before/after comparison metrics */
@@ -510,8 +537,8 @@ export async function translateWithLocalAgent(rawInput, options = {}, { signal, 
         depth: baseline.depth,
         lang: baseline.lang,
         pinnedPrinciples: options.pinnedPrinciples || [],
-        routedMoves: baseline.moves.map((m) => `${m.zh} (${m.en})`),
-        routedPrinciples: baseline.principles.map((p) => `${p.id}: ${p.en}`),
+        routedMoves: baseline.moves.map((m) => `${m.code} ${m.zh} (${m.en})`),
+        routedPrinciples: baseline.principles.map((p) => `#${String(p.number).padStart(2, '0')} ${p.en} (${p.zh})`),
       }),
     });
 
@@ -648,8 +675,8 @@ export async function streamLocalAgentTranslation(
         lang: baseline.lang,
         presetHint: options.presetHint || '',
         pinnedPrinciples: options.pinnedPrinciples || [],
-        routedMoves: baseline.moves.map((m) => `${m.zh} (${m.en})`),
-        routedPrinciples: baseline.principles.map((p) => `${p.id}: ${p.en}`),
+        routedMoves: baseline.moves.map((m) => `${m.code} ${m.zh} (${m.en})`),
+        routedPrinciples: baseline.principles.map((p) => `#${String(p.number).padStart(2, '0')} ${p.en} (${p.zh})`),
       }),
     });
 

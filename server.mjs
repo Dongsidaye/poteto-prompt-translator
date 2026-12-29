@@ -83,50 +83,51 @@ function buildStreamPrompt(payload) {
   const lang = payload.lang === 'en' ? 'en' : 'zh';
   const depth = payload.depth === 'deep' ? 'deep' : 'concise';
   const domain = String(payload.domain || '');
-  const moves = Array.isArray(payload.routedMoves) ? payload.routedMoves.join('、') : '';
+  const moves = Array.isArray(payload.routedMoves) && payload.routedMoves.length
+    ? payload.routedMoves
+    : ['M1 术语重译 (Reframe)', 'M6 结构化减法 (Subtract /no-prose)', 'M2 复述对齐 (In Your Own Words)', 'M3 实证验收 (Be Empirical)'];
   const principles = Array.isArray(payload.routedPrinciples) ? payload.routedPrinciples.join('、') : '';
   const presetHint = String(payload.presetHint || '').trim();
 
   if (lang === 'en') {
     return [
       'Do NOT call any tools or read any files.',
-      'You are rewriting a user\'s vague plain request into an authentic Lauren Tan (@poteto / pstack) prompt.',
-      'Follow pstack\'s ACTUAL prompt philosophy (02-poteto-mode.md + /reframe + /sharpen + Prove It Works):',
-      '- Include ONLY the 5 things that belong in a real @poteto prompt (tight, direct, zero ceremony):',
-      '  1. Goal (reframed with exact domain terms of art — replace vague adjectives like "better/cleaner/faster" with real named concepts/patterns).',
-      '  2. Done check (an objective pass/fail condition — never "make it better").',
-      '  3. Proof to show (the exact real output, before/after number, screenshot/video, or failing->passing test you want back — never "build log").',
-      '  4. Real constraints (e.g. "restate in your own words before changing any code", "repro first", "prototype 2–3 options behind a switcher and send screenshots", "delete legacy path in same wave").',
-      '  5. Leave out micromanaging "the how" and leave subjective product choices open to the user.',
-      '- Anti-slop: NO generic buzzwords, NO empty filler, NO preaching, NO markdown code fences, NO emojis. Write like a sharp staff engineer sending one direct message to an agent.',
-      depth === 'deep'
-        ? '- Length: ~120–180 words, crisp and specific to the user\'s exact scenario.'
-        : '- Length: ~60–110 words, ultra-sharp and directly pasteable.',
-      domain ? `Domain context: ${domain}` : '',
-      moves ? `Relevant @poteto moves: ${moves}` : '',
-      principles ? `Relevant brainmaxxing principles: ${principles}` : '',
-      presetHint ? `Must incorporate this @poteto move: ${presetHint}` : '',
+      'Translate the user plain request strictly following Lauren Tan (@poteto / pstack) methodology.',
+      'MANDATORY STRUCTURE — you MUST output one labeled section for EACH matched move below, in exact order, using `[Mx Move Name]` headers:',
+      ...moves.map((m) => `- [${m}]`),
+      'Rules for every section:',
+      '- [M1 ...] Reframe: explicitly map each vague word in the user request (`"vague" -> exact technical term / real reference`) tailored to their exact task.',
+      '- [M2 ...] In Your Own Words: include the verbatim line `Restate in your own words what you think my goals are and what problem I\'m trying to solve. Don\'t change any code yet.` plus 1 concrete check specific to this task.',
+      '- [M3 ...] Be Empirical / Prove It Works: state an objective pass/fail done check and the exact observable proof to return (command output, before/after metric, 2x screenshots/recording — never build logs).',
+      '- [M4 ...] Reverse Interview: ask 1 high-leverage question at a time on the key scope/tradeoff ambiguities before writing a spec.',
+      '- [M5 ...] Delusional Goal: state a first-principles 10x / half-complexity challenge and require comparing 2 foundational designs before coding.',
+      '- [M6 ...] Subtract /no-prose: explicitly list what bloat/slop/legacy paths to delete BEFORE adding anything new.',
+      '- Zero generic filler, zero markdown fences, zero emojis. Leave subjective product choices to the user (/sharpen).',
+      depth === 'deep' ? 'Length: 180-260 words.' : 'Length: 110-180 words.',
+      domain ? `Domain: ${domain}` : '',
+      principles ? `Bind these @poteto principles where relevant: ${principles}` : '',
+      presetHint ? `User pinned preset focus: ${presetHint}` : '',
       `User plain request: ${input}`,
     ].filter(Boolean).join('\n');
   }
 
   return [
     '禁止调用任何工具、禁止读取任何文件。',
-    '你是真正懂 Lauren Tan（@poteto / pstack）一线实战写法的提示词翻译器。你的任务不是把大白话改写成“看起来很专业的空话八股文”，而是按她 pstack 的真实 5 要素（02-poteto-mode.md + /reframe + /sharpen + Prove It Works）把用户这句具体需求翻译成**直接发给 AI 就能精准命中要害**的一段实战指令：',
-    '必须落位以下 5 个真实支点（紧扣用户原话里的具体对象，严禁套用万金油废话）：',
-    '1. 精准目标（/reframe）：把用户原话里的模糊词替换成该场景下真正能改变实现方式的专业概念/具体做法，绝不替用户瞎编无关功能；',
-    '2. 可判定完成线（Done Check）：给出非黑即白的 pass/fail 验收条件（绝不写“更丝滑/更高级/更清晰”这种废话）；',
-    '3. 指定真证据（Prove It Works / Be Empirical）：明确要求 AI 交什么可观测产物（例如：2~3 个可切换原型的实机截图、改前/改后的真实毫秒耗时对比、复现脚本先红后绿输出），拒绝口头宣称或编译通过；',
-    '4. 真实硬约束（按场景只选最致命的 1~2 条）：如“改代码前先用自己的话复述目标与隐含假设”、“先稳定复现再修（repro first）”、“先删冗余/旧兼容再动手”、“先做 2~3 个原型截图对比再拍板”；',
-    '5. 严守 /sharpen 边界：不替 AI 瞎定死具体像素或实现细节（leave the how open），把真正该由人拍板的偏好留给用户决定。',
-    '风格铁律：说人话、直接给最终可复制的实战指令正文（不要开场白、不要标题党、不要空洞术语堆砌、不要代码块、不要 Emoji）。',
-    depth === 'deep'
-      ? '篇幅：180~260 字，自然分段，每句话都能直接改变 AI 的执行动作。'
-      : '篇幅：90~150 字，极简锋利，像顶尖工程师直接敲进对话框的一段话。',
-    domain ? `场景参考：${domain}` : '',
-    moves ? `建议融入招式：${moves}` : '',
-    principles ? `关联一手原则：${principles}` : '',
-    presetHint ? `重点融入招式：${presetHint}` : '',
+    '你是 Lauren Tan（@poteto / pstack）思维提示词翻译器。严禁把输出糊成一段看不出招式结构的空话！',
+    '【强制结构要求】你必须严格按下面命中的每一个招式编号，逐块输出对应小节（小节标题必须带 `[Mx 招式名]`，与页面上的 M1–M6 胶囊一一对应）：',
+    ...moves.map((m) => `- [${m}]`),
+    '每个小节必须紧扣用户原话里的具体对象落到实处（禁止套话）：',
+    '- 若命中 M1（术语重译）：必须用 `「模糊词」→ 具体专业术语/成熟参考做法` 逐条拆解用户原话，不能空泛概括；',
+    '- 若命中 M6（结构化减法）：明确写出动手前要先删掉哪几类具体冗余/廉价模板/旧兼容代码（Subtract Before You Add）；',
+    '- 若命中 M2（复述对齐）：直接写入土豆姐原文句 `Restate in your own words what you think my goals are and what problem I\'m trying to solve. Don\'t change any code yet.`，并点明要对齐本任务的哪 2 个隐含前提；',
+    '- 若命中 M3（实证验收）：直接写入 `Be empirical.`，给出非黑即白的 pass/fail 完成线和本任务必须交出的具体可观测证据（如 2~3 个可切换原型截图、真实耗时对比或复现前败后过日志），拒绝构建日志或口头宣称；',
+    '- 若命中 M4（反向采访）：写明每次只问 1 个最高杠杆问题（附推荐选项），收敛后再出方案；',
+    '- 若命中 M5（极端目标）：给出“不破核心功能砍半复杂度 / 提速 10x”的第一性原理重设计约束，要求先对比 2 套底层方案再动手。',
+    '风格铁律：只输出可直接复制发给 AI 的结构化提示词正文，不要开场白、不要代码块、不要 Emoji；按 /sharpen 原则把产品与审美选择权留给用户，不瞎写死无关细节。',
+    depth === 'deep' ? '篇幅：220~340 字，信息密度极高。' : '篇幅：150~240 字，短狠准。',
+    domain ? `所属领域：${domain}` : '',
+    principles ? `结合以下一手原则：${principles}` : '',
+    presetHint ? `重点融入用户套用的招式：${presetHint}` : '',
     `用户大白话：${input}`,
   ].filter(Boolean).join('\n');
 }

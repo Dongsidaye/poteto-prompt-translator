@@ -263,7 +263,6 @@ function renderDomainBar() {
 function renderQuickPresets() {
   const grid = $('#quick-presets-grid');
   if (!grid) return;
-  const isEn = state.lang === 'en';
   const filtered = state.presetCat === 'all'
     ? QUICK_PRESETS
     : QUICK_PRESETS.filter((p) => p.category === state.presetCat);
@@ -273,14 +272,34 @@ function renderQuickPresets() {
       (p) => `
         <article class="qp-card" data-qp-id="${p.id}">
           <div class="qp-top">
-            <span class="qp-title">${escapeHtml(isEn ? p.titleEn : p.titleZh)}</span>
+            <div class="qp-head-left">
+              <span class="qp-title">${escapeHtml(p.titleZh)} · ${escapeHtml(p.titleEn)}</span>
+              <span class="qp-desc">${escapeHtml(p.descZh)}</span>
+            </div>
             <span class="qp-badge" title="${escapeHtml(p.source || '')}">${escapeHtml(p.badge)}</span>
           </div>
-          <div class="qp-quote" title="${escapeHtml(p.originalEn)}"><span class="qp-quote-text">“${escapeHtml(p.originalEn)}”</span></div>
-          <p class="qp-desc">${escapeHtml(p.descZh)}</p>
-          <div class="qp-actions">
-            <button type="button" class="qp-btn qp-btn-copy" data-qp-copy="${p.id}">${isEn ? 'Copy Verbatim' : '复制原文'}</button>
-            <button type="button" class="qp-btn qp-btn-apply" data-qp-apply="${p.id}">${isEn ? 'Apply' : '套用翻译'}</button>
+
+          <div class="qp-full-stack">
+            <div class="qp-lang-block">
+              <div class="qp-lang-head">
+                <span class="qp-lang-tag">EN 原文（所见即所复制）</span>
+                <button type="button" class="qp-mini-copy is-primary" data-qp-copy-en="${p.id}">复制英文原文</button>
+              </div>
+              <pre class="qp-full-text is-mono">${escapeHtml(p.originalEn)}</pre>
+            </div>
+
+            <div class="qp-lang-block">
+              <div class="qp-lang-head">
+                <span class="qp-lang-tag">中文完整版（所见即所复制）</span>
+                <button type="button" class="qp-mini-copy" data-qp-copy-zh="${p.id}">复制中文版</button>
+              </div>
+              <pre class="qp-full-text">${escapeHtml(p.promptZh)}</pre>
+            </div>
+          </div>
+
+          <div class="qp-foot">
+            <span class="qp-source">来源：${escapeHtml(p.source || 'Lauren Tan (@poteto)')}</span>
+            <button type="button" class="qp-btn qp-btn-apply" data-qp-apply="${p.id}">套用到上方大白话</button>
           </div>
         </article>`
     )
@@ -454,7 +473,10 @@ function renderResult(result, { speedBadge = '' } = {}) {
   result.activePrompt = activePrompt;
 
   const outEl = $('#prompt-output');
-  if (outEl) outEl.textContent = activePrompt;
+  if (outEl) {
+    outEl.textContent = activePrompt;
+    outEl.scrollTop = 0;
+  }
 
   const badge = $('#result-speed-badge');
   if (badge && speedBadge) badge.textContent = speedBadge;
@@ -773,23 +795,30 @@ function wireEvents() {
     renderQuickPresets();
   });
 
-  // Quick Presets: Copy REAL Verbatim Original Prompt OR Fuse with Current Input!
+  // Quick Presets: 100% WYSIWYG Copy EN / Copy ZH OR Apply to Top Input!
   $('#quick-presets-grid')?.addEventListener('click', (e) => {
-    const copyBtn = e.target.closest('[data-qp-copy]');
-    if (copyBtn) {
-      const preset = QUICK_PRESETS.find((p) => p.id === copyBtn.dataset.qpCopy);
+    const copyEnBtn = e.target.closest('[data-qp-copy-en]');
+    if (copyEnBtn) {
+      const preset = QUICK_PRESETS.find((p) => p.id === copyEnBtn.dataset.qpCopyEn);
       if (!preset) return;
-      // Copy verbatim English original by default in English mode, or original + Chinese in ZH mode (Wait: user explicitly asked for ORIGINAL verbatim text!)
-      const text = preset.originalEn;
-      copyText(text, `已复制 @poteto 原文「${preset.badge}」，直接贴给 AI 即可`);
+      copyText(preset.originalEn, `已原样复制英文原文「${preset.badge}」`);
       const outEl = $('#prompt-output');
-      if (outEl) {
-        outEl.textContent = state.lang === 'en'
-          ? preset.originalEn
-          : `${preset.originalEn}\n\n【中文对照】\n${preset.promptZh}`;
-      }
+      if (outEl) outEl.textContent = preset.originalEn;
       const badge = $('#result-speed-badge');
-      if (badge) badge.textContent = `${preset.source || preset.badge} · 原文 0ms`;
+      if (badge) badge.textContent = `${preset.badge} · 英文原文`;
+      flashResultBox();
+      return;
+    }
+
+    const copyZhBtn = e.target.closest('[data-qp-copy-zh]');
+    if (copyZhBtn) {
+      const preset = QUICK_PRESETS.find((p) => p.id === copyZhBtn.dataset.qpCopyZh);
+      if (!preset) return;
+      copyText(preset.promptZh, `已原样复制中文版「${preset.titleZh}」`);
+      const outEl = $('#prompt-output');
+      if (outEl) outEl.textContent = preset.promptZh;
+      const badge = $('#result-speed-badge');
+      if (badge) badge.textContent = `${preset.badge} · 中文完整版`;
       flashResultBox();
       return;
     }
