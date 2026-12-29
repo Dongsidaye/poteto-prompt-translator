@@ -289,6 +289,20 @@ body[data-ui-mode="dark"] .lg-overlay-bevel {
   margin: 0 2px;
 }
 
+.agent-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--text-2);
+  white-space: nowrap;
+  user-select: none;
+}
+
 .status-dot {
   width: 6px;
   height: 6px;
@@ -298,8 +312,8 @@ body[data-ui-mode="dark"] .lg-overlay-bevel {
   flex-shrink: 0;
 }
 
-.status-dot.is-llm {
-  background: var(--accent-warm);
+.status-dot.is-offline {
+  background: var(--text-3);
 }
 
 /* Shared Spring Glider Segmented Control (Top Pill Variant) */
@@ -1374,10 +1388,13 @@ body[data-ui-mode="dark"] .ui-btn-primary .kbd-hint {
   border-color: transparent;
 }
 
-.preset-row {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+[hidden] {
+  display: none !important;
+}
+
+.prompt-output-box.is-loading {
+  color: var(--text-2);
+  opacity: 0.78;
 }
 
 .field-grid {

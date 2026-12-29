@@ -46,13 +46,13 @@
 
       <div class="top-bar-right">
         <div class="top-capsule">
+          <span class="agent-status-pill" id="agent-status-pill" title="免填 API Key，直连本机已登录的 Agent CLI">
+            <span class="status-dot" id="agent-status-dot" aria-hidden="true"></span>
+            <span id="agent-status-label">检测本机 Agent…</span>
+          </span>
+          <span class="capsule-divider" aria-hidden="true"></span>
           <button type="button" class="capsule-btn" id="btn-principles">
             <span>16 原则库</span>
-          </button>
-          <span class="capsule-divider" aria-hidden="true"></span>
-          <button type="button" class="capsule-btn" id="btn-api">
-            <span class="status-dot" id="api-status-dot" aria-hidden="true"></span>
-            <span id="api-btn-label">API 设置</span>
           </button>
           <span class="capsule-divider" aria-hidden="true"></span>
           <button type="button" class="capsule-btn" id="btn-theme" aria-pressed="false" title="切换昼夜模式">
@@ -77,11 +77,7 @@
         <div class="glass-card composer-card">
           <div class="card-header">
             <span class="card-kicker"><span class="kicker-index">02</span> 大白话需求 · Plain Request</span>
-            <div class="seg-control" id="engine-seg" data-glider-group role="radiogroup" aria-label="翻译引擎">
-              <span class="seg-glider" aria-hidden="true"></span>
-              <button type="button" class="seg-btn is-active" data-engine="offline" role="radio" aria-checked="true">免 Key 离线</button>
-              <button type="button" class="seg-btn" data-engine="llm" role="radio" aria-checked="false">LLM 深度</button>
-            </div>
+            <span class="card-sub-hint" id="composer-engine-hint">免 Key · 直连本机 Agent</span>
           </div>
 
           <textarea
@@ -101,9 +97,10 @@
               <span>源自 Lauren Tan (@poteto)</span>
             </div>
             <div class="composer-actions">
+              <button type="button" class="ui-btn ui-btn-sm" id="btn-cancel" hidden>取消</button>
               <button type="button" class="ui-btn ui-btn-sm" id="btn-clear">清空</button>
               <button type="button" class="ui-btn ui-btn-primary" id="btn-translate">
-                <span>立即翻译</span>
+                <span id="btn-translate-label">立即翻译</span>
                 <span class="kbd-hint">⌘↵</span>
               </button>
             </div>
@@ -210,61 +207,6 @@
       <div class="principles-list" id="principles-list"></div>
     </div>
   </aside>
-
-  <!-- API Settings Modal (Single-Slab 4-Layer Liquid Glass) -->
-  <section class="glass-modal" id="api-modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="api-modal-title">
-    <div class="lg-overlay-glass" aria-hidden="true">
-      <div class="lg-overlay-frost"></div>
-      <div class="lg-overlay-bevel"></div>
-    </div>
-    <div class="lg-lens-scrim" aria-hidden="true"></div>
-    <div class="lg-lens-rim" aria-hidden="true"></div>
-
-    <div class="modal-content">
-      <div class="modal-head">
-        <h2 class="modal-title" id="api-modal-title">外部 LLM 深度引擎设置（可选）</h2>
-        <button type="button" class="modal-btn" data-close-overlay>关闭</button>
-      </div>
-
-      <div class="modal-card">
-        <span class="field-label">快捷填充兼容服务商</span>
-        <div class="preset-row" id="preset-row">
-          <button type="button" class="modal-btn" data-preset="deepseek">DeepSeek</button>
-          <button type="button" class="modal-btn" data-preset="qwen">通义千问</button>
-          <button type="button" class="modal-btn" data-preset="openai">OpenAI</button>
-          <button type="button" class="modal-btn" data-preset="ollama">Ollama 本地</button>
-        </div>
-      </div>
-
-      <div class="modal-card">
-        <div class="field-group">
-          <label class="field-label" for="api-base-url">OpenAI 兼容 Base URL</label>
-          <input id="api-base-url" class="modal-input" type="url" placeholder="https://api.deepseek.com/v1" />
-        </div>
-        <div class="field-grid">
-          <div class="field-group">
-            <label class="field-label" for="api-model">模型名称 (Model)</label>
-            <input id="api-model" class="modal-input" type="text" placeholder="deepseek-chat" />
-          </div>
-          <div class="field-group">
-            <label class="field-label" for="api-key">API Key（本地 Ollama 可留空）</label>
-            <input id="api-key" class="modal-input" type="password" placeholder="sk-..." autocomplete="off" />
-          </div>
-        </div>
-        <p class="privacy-note">
-          隐私说明：API Key 仅保存在当前浏览器的 localStorage 中，由浏览器直连你填写的接口地址，不会上传至任何第三方中转服务器；请求失败或超时时会自动降级至免 Key 离线引擎。
-        </p>
-      </div>
-
-      <div class="modal-foot">
-        <button type="button" class="modal-btn" id="btn-api-clear">清空 Key</button>
-        <div class="modal-foot-right">
-          <button type="button" class="modal-btn" data-close-overlay>取消</button>
-          <button type="button" class="modal-btn is-primary" id="btn-api-save">保存配置</button>
-        </div>
-      </div>
-    </div>
-  </section>
 
   <!-- Share Card Export Modal (Single-Slab 4-Layer Liquid Glass) -->
   <section class="glass-modal modal-wide" id="share-modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="share-modal-title">

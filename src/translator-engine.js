@@ -493,86 +493,40 @@ export function translateOffline(rawInput, options = {}) {
 }
 
 /**
- * (B) Optional OpenAI-Compatible Deep LLM Translation Engine
- * Falls back cleanly to translateOffline() on missing key, timeout, CORS, or malformed response.
+ * (B) Local Agent CLI Bridge Translation (Zero API Key!)
+ * Calls local server.mjs POST /api/translate -> authenticated agy / claude / codex CLI.
+ * Gracefully falls back to translateOffline() when running on static hosting or if unavailable.
  */
-export async function translateWithLLM(rawInput, options = {}, llmConfig = {}) {
+export async function translateWithLocalAgent(rawInput, options = {}, { signal, endpoint = '/api/translate' } = {}) {
   const baseline = translateOffline(rawInput, options);
   if (!baseline.ok) return baseline;
 
-  const baseUrl = (llmConfig.baseUrl || '').trim().replace(/\/+$/, '');
-  const apiKey = (llmConfig.apiKey || '').trim();
-  const model = (llmConfig.model || '').trim();
-  const timeoutMs = Number(llmConfig.timeoutMs) || 22000;
-
-  const isLocalOllama = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(baseUrl);
-  if (!baseUrl || !model || (!apiKey && !isLocalOllama)) {
-    return {
-      ...baseline,
-      mode: 'offline-fallback',
-      fallbackReason: '未配置完整的 API Endpoint / Model / Key，已自动使用离线高精引擎。',
-    };
-  }
-
-  const endpoint = /\/chat\/completions$/i.test(baseUrl)
-    ? baseUrl
-    : `${baseUrl}/chat/completions`;
-
-  const systemPrompt = [
-    'You are Poteto Prompt Translator, modeling Lauren Tan (@poteto) engineering methodology (/no-prose, Reframe, In Your Own Words, Be Empirical, Reverse Interview, Delusional Goal, Subtract Before You Add).',
-    'Translate the user plain-language request into an ultra-crisp, high-signal engineer prompt in BOTH Chinese and English.',
-    'Return ONLY valid JSON with exact keys:',
-    '{"diagnosisZh":"...","diagnosisEn":"...","promptZh":"...","promptEn":"...","anchors":[{"raw":"...","zh":"...","en":"..."}],"verificationZh":[{"lie":"...","check":"..."}],"verificationEn":[{"lie":"...","check":"..."}]}',
-    'Keep prompts concise, concrete, zero fluff, zero emojis. Reference only real @poteto principles.',
-  ].join('\n');
-
-  const userPayload = JSON.stringify({
-    input: baseline.input,
-    domain: baseline.domain.zh,
-    depth: baseline.depth,
-    routedMoves: baseline.moves.map((m) => `${m.zh} (${m.en})`),
-    routedPrinciples: baseline.principles.map((p) => `${p.id}: ${p.en}`),
-  });
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
   try {
-    const headers = { 'Content-Type': 'application/json' };
-    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers,
-      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json' },
+      signal,
       body: JSON.stringify({
-        model,
-        temperature: 0.25,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPayload },
-        ],
+        input: baseline.input,
+        domain: baseline.domain.zh,
+        depth: baseline.depth,
+        lang: baseline.lang,
+        pinnedPrinciples: options.pinnedPrinciples || [],
+        routedMoves: baseline.moves.map((m) => `${m.zh} (${m.en})`),
+        routedPrinciples: baseline.principles.map((p) => `${p.id}: ${p.en}`),
       }),
     });
 
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.ok || !json.data) {
+      throw new Error(json?.error || `HTTP ${res.status}`);
     }
 
-    const data = await res.json();
-    const content = data?.choices?.[0]?.message?.content;
-    if (typeof content !== 'string' || !content.trim()) {
-      throw new Error('Empty completion content');
-    }
-
-    const parsed = extractJsonObject(content);
-    if (!parsed || (!parsed.promptZh && !parsed.promptEn)) {
-      throw new Error('Structured JSON parse failed');
-    }
-
-    const promptZh = (parsed.promptZh || baseline.prompts.zh).trim();
-    const promptEn = (parsed.promptEn || baseline.prompts.en).trim();
+    const parsed = json.data;
+    const promptZh = String(parsed.promptZh || baseline.prompts.zh).trim();
+    const promptEn = String(parsed.promptEn || baseline.prompts.en).trim();
     const activePrompt = baseline.lang === 'en' ? promptEn : promptZh;
+
     const anchors = Array.isArray(parsed.anchors) && parsed.anchors.length > 0
       ? parsed.anchors.slice(0, 4).map((a) => ({
           raw: String(a.raw || '模糊表述'),
@@ -580,6 +534,20 @@ export async function translateWithLLM(rawInput, options = {}, llmConfig = {}) {
           en: String(a.en || a.zh || ''),
         }))
       : baseline.termAnchors;
+
+    const verificationZh = Array.isArray(parsed.verificationZh) && parsed.verificationZh.length > 0
+      ? parsed.verificationZh.slice(0, 4).map((v) => ({
+          lie: String(v.lie || '隐性风险'),
+          check: String(v.check || ''),
+        }))
+      : baseline.verification.zh;
+
+    const verificationEn = Array.isArray(parsed.verificationEn) && parsed.verificationEn.length > 0
+      ? parsed.verificationEn.slice(0, 4).map((v) => ({
+          lie: String(v.lie || 'Risk'),
+          check: String(v.check || ''),
+        }))
+      : baseline.verification.en;
 
     const metrics = computeMetrics(
       baseline.input,
@@ -590,8 +558,10 @@ export async function translateWithLLM(rawInput, options = {}, llmConfig = {}) {
 
     return {
       ...baseline,
-      mode: 'llm',
-      llmModel: model,
+      mode: 'local-agent',
+      agentName: json.agent?.name || '本机 Agent',
+      agentId: json.agent?.id || 'local',
+      elapsedMs: Number(json.elapsedMs) || 0,
       diagnosis: {
         zh: String(parsed.diagnosisZh || baseline.diagnosis.zh),
         en: String(parsed.diagnosisEn || baseline.diagnosis.en),
@@ -599,24 +569,18 @@ export async function translateWithLLM(rawInput, options = {}, llmConfig = {}) {
       termAnchors: anchors,
       prompts: { zh: promptZh, en: promptEn },
       activePrompt,
-      verification: {
-        zh: Array.isArray(parsed.verificationZh) && parsed.verificationZh.length > 0
-          ? parsed.verificationZh.slice(0, 4)
-          : baseline.verification.zh,
-        en: Array.isArray(parsed.verificationEn) && parsed.verificationEn.length > 0
-          ? parsed.verificationEn.slice(0, 4)
-          : baseline.verification.en,
-      },
+      verification: { zh: verificationZh, en: verificationEn },
       metrics,
     };
   } catch (err) {
+    if (err?.name === 'AbortError') {
+      return { ok: false, aborted: true, error: '已取消本次翻译' };
+    }
     return {
       ...baseline,
       mode: 'offline-fallback',
-      fallbackReason: `外部模型调用未成功（${err.name === 'AbortError' ? '请求超时' : err.message}），已自动降级为离线高精引擎。`,
+      fallbackReason: `本机 Agent 暂未响应（${err?.message || '纯静态模式'}），已使用内置规则引擎完成兜底翻译。`,
     };
-  } finally {
-    clearTimeout(timer);
   }
 }
 

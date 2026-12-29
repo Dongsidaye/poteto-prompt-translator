@@ -29,9 +29,9 @@
 与市面上把一句话扩写成 1000 字废话模板的“提示词扩写器”不同，本工具严格遵守 Lauren Tan 的 **`/no-prose`** 与 **`Subtract Before You Add`** 哲学：
 - **不注水**：每一句增补都对应确定的专业术语锚点、对齐动作或实证验收。
 - **可实证（`Prove It Works`）**：自动补全 `What Usually Lies` 检查清单，堵死 AI 口头糊弄的后门。
-- **双引擎开箱即用**：
-  - **免 Key 离线高精路由引擎**：零配置、0.1 秒出结果，自动识别 5 大领域（前端 UI / 全栈工程 / 建筑景观视觉 / 产品策略 / 内容写作），路由 6 大核心思维招式 + 16 条 `@poteto` 一手工程原则。
-  - **可选外部 LLM 深度引擎**：支持 DeepSeek / 通义千问 / OpenAI / 本地 Ollama 等兼容接口；API Key 仅存当前浏览器 `localStorage`，调用异常自动降级离线引擎。
+- **零配置直连本机 Agent（无需填任何 API Key！）**：
+  - **本地运行 (`node server.mjs`)**：自动探测并调用本机已登录的 Agent CLI（优先 `agy` Antigravity，自动回退 `claude` / `codex`），零设置直接用真实 AI 按 `@poteto` 6 大思维招式 + 16 条工程原则量身翻译大白话。
+  - **纯静态访问（GitHub Pages）**：无本地后端时自动切换内置规则引擎即时体验，绝不弹窗索要 API Key。
 
 ---
 

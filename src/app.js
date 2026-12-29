@@ -1,49 +1,25 @@
 /**
  * Poteto Prompt Translator — Interactive Controller (Zero-Dep Native ES Module)
- * - Real-time offline routing + optional OpenAI-compatible LLM deep mode
+ * - Zero API Key: automatically connects to your authenticated local Agent CLI via server.mjs
+ * - Graceful offline fallback on static hosting (e.g. GitHub Pages)
  * - Spring glider segmented controls, pointer pull, card edge sheen, click water ripples
  * - 16 @poteto principles searchable drawer + pin-to-prompt injection
  * - 2x Retina PNG comparison card export (3:4 & 16:9)
  */
 
 import { DOMAINS, EXAMPLES, MOVES, PRINCIPLES, PRINCIPLE_BY_ID } from './poteto-kb.js';
-import { searchPrinciples, translateOffline, translateWithLLM } from './translator-engine.js';
+import { searchPrinciples, translateOffline, translateWithLocalAgent } from './translator-engine.js';
 import { createPotetoOrb } from './orb-webgl.js';
 import { downloadShareCard, renderShareCard } from './share-card.js';
 
 const STORAGE_KEYS = Object.freeze({
   THEME: 'poteto_ui_mode_v1',
-  LLM: 'poteto_llm_cfg_v1',
-});
-
-const LLM_PRESETS = Object.freeze({
-  deepseek: {
-    label: 'DeepSeek',
-    baseUrl: 'https://api.deepseek.com/v1',
-    model: 'deepseek-chat',
-  },
-  qwen: {
-    label: '通义千问',
-    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    model: 'qwen-plus',
-  },
-  openai: {
-    label: 'OpenAI',
-    baseUrl: 'https://api.openai.com/v1',
-    model: 'gpt-4o-mini',
-  },
-  ollama: {
-    label: 'Ollama 本地',
-    baseUrl: 'http://127.0.0.1:11434/v1',
-    model: 'qwen2.5:14b',
-  },
 });
 
 const state = {
   theme: 'light',
   lang: 'zh',
   depth: 'concise',
-  engine: 'offline', // 'offline' | 'llm'
   domain: 'auto',
   pinnedPrinciples: [],
   drawerMoveFilter: 'all',
@@ -53,50 +29,19 @@ const state = {
   checkedProofs: new Set(),
   lastResult: null,
   lastShareCard: null,
-  llmConfig: loadLlmConfig(),
+  localAgentAvailable: false,
+  localAgentName: '',
   translating: false,
 };
 
 let orb = null;
 let toastTimer = 0;
+let activeController = null;
+let elapsedTimer = 0;
 
 /* ---------- Helpers ---------- */
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
-
-function loadLlmConfig() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.LLM);
-    if (!raw) return { baseUrl: '', model: '', apiKey: '' };
-    const parsed = JSON.parse(raw);
-    return {
-      baseUrl: String(parsed.baseUrl || ''),
-      model: String(parsed.model || ''),
-      apiKey: String(parsed.apiKey || ''),
-    };
-  } catch {
-    return { baseUrl: '', model: '', apiKey: '' };
-  }
-}
-
-function saveLlmConfig(cfg) {
-  state.llmConfig = {
-    baseUrl: String(cfg.baseUrl || '').trim(),
-    model: String(cfg.model || '').trim(),
-    apiKey: String(cfg.apiKey || '').trim(),
-  };
-  try {
-    localStorage.setItem(STORAGE_KEYS.LLM, JSON.stringify(state.llmConfig));
-  } catch {
-    // Ignore storage quota errors in restricted contexts
-  }
-}
-
-function hasValidLlmConfig() {
-  const { baseUrl, model, apiKey } = state.llmConfig;
-  const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(baseUrl);
-  return Boolean(baseUrl && model && (apiKey || isLocal));
-}
 
 function showToast(msg) {
   const el = $('#toast-pill');
@@ -106,7 +51,36 @@ function showToast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     el.classList.remove('is-visible');
-  }, 2200);
+  }, 2400);
+}
+
+/* ---------- Probe Local Agent CLI via server.mjs ---------- */
+async function probeLocalAgent() {
+  const dot = $('#agent-status-dot');
+  const label = $('#agent-status-label');
+  const hint = $('#composer-engine-hint');
+
+  try {
+    const res = await fetch('/api/agent-status', { cache: 'no-store' });
+    if (!res.ok) throw new Error('static');
+    const json = await res.json();
+    if (json?.ok && json.available && json.activeAgent) {
+      state.localAgentAvailable = true;
+      state.localAgentName = json.activeAgent.name;
+      if (dot) dot.classList.remove('is-offline');
+      if (label) label.textContent = `本机 Agent · ${json.activeAgent.id}`;
+      if (hint) hint.textContent = `免 Key · 直连 ${json.activeAgent.name}`;
+      return;
+    }
+  } catch {
+    // Pure static hosting (e.g. GitHub Pages)
+  }
+
+  state.localAgentAvailable = false;
+  state.localAgentName = '';
+  if (dot) dot.classList.add('is-offline');
+  if (label) label.textContent = '离线规则模式';
+  if (hint) hint.textContent = '纯静态环境 · 内置规则即时翻译';
 }
 
 /* ---------- Spring Pointer Pull & Click Water Ripple ---------- */
@@ -129,7 +103,7 @@ function stepSpring(s, target, omega, zeta, dt) {
   return Math.abs(s.x - target) >= 1e-4 || Math.abs(s.v) >= 1e-4;
 }
 
-function bindPointerPull(selector, maxPull = 3.0) {
+function bindPointerPull(selector, maxPull = 2.8) {
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   if (reduced) return;
 
@@ -153,7 +127,7 @@ function bindPointerPull(selector, maxPull = 3.0) {
         el.classList.remove('is-pulling');
       } else {
         el.classList.add('is-pulling');
-        el.style.transform = `translate3d(${sx.x.toFixed(2)}px, ${sy.x.toFixed(2)}px, 0)`;
+        el.style.transform = `translate3d(${sx.x.toFixed(2)}px, ${sy.y?.toFixed ? sy.y.toFixed(2) : sy.x.toFixed(2)}px, 0)`;
       }
       if (a || b) {
         rafId = requestAnimationFrame(tick);
@@ -214,10 +188,8 @@ function syncGlider(container) {
   const glider = $('.seg-glider', container);
   const active = $('.is-active', container);
   if (!glider || !active) return;
-  const left = active.offsetLeft;
-  const width = active.offsetWidth;
-  glider.style.width = `${width}px`;
-  glider.style.transform = `translate3d(${left}px, 0, 0)`;
+  glider.style.width = `${active.offsetWidth}px`;
+  glider.style.transform = `translate3d(${active.offsetLeft}px, 0, 0)`;
 }
 
 function syncAllGliders() {
@@ -306,7 +278,35 @@ function renderPinnedBar() {
 }
 
 /* ---------- Core Translation Flow ---------- */
-async function runTranslation({ focusOrb = true } = {}) {
+function setLoadingUi(loading) {
+  const translateBtn = $('#btn-translate');
+  const translateLabel = $('#btn-translate-label');
+  const cancelBtn = $('#btn-cancel');
+  const outEl = $('#prompt-output');
+
+  clearInterval(elapsedTimer);
+  if (loading) {
+    const startMs = Date.now();
+    if (translateBtn) translateBtn.disabled = true;
+    if (cancelBtn) cancelBtn.hidden = false;
+    if (translateLabel) translateLabel.textContent = 'Agent 思考中 · 0s';
+    if (outEl) {
+      outEl.classList.add('is-loading');
+      outEl.textContent = `正在调用本机 ${state.localAgentName || 'Agent'} 按 @poteto 思维精准翻译中…`;
+    }
+    elapsedTimer = setInterval(() => {
+      const sec = Math.floor((Date.now() - startMs) / 1000);
+      if (translateLabel) translateLabel.textContent = `Agent 思考中 · ${sec}s`;
+    }, 500);
+  } else {
+    if (translateBtn) translateBtn.disabled = false;
+    if (cancelBtn) cancelBtn.hidden = true;
+    if (translateLabel) translateLabel.textContent = '立即翻译';
+    if (outEl) outEl.classList.remove('is-loading');
+  }
+}
+
+async function runTranslation({ useLocalAgent = true, focusOrb = true, silent = false } = {}) {
   const textarea = $('#prompt-input');
   const raw = textarea ? textarea.value : '';
   const charEl = $('#char-count');
@@ -317,10 +317,11 @@ async function runTranslation({ focusOrb = true } = {}) {
     return;
   }
 
-  state.translating = true;
-  const translateBtn = $('#btn-translate');
-  if (translateBtn) translateBtn.disabled = true;
-  if (orb && focusOrb) orb.setMode('thinking');
+  // Abort any in-flight agent call before starting a new one
+  if (activeController) {
+    activeController.abort();
+    activeController = null;
+  }
 
   const opts = {
     domain: state.domain,
@@ -329,18 +330,47 @@ async function runTranslation({ focusOrb = true } = {}) {
     pinnedPrinciples: state.pinnedPrinciples,
   };
 
-  let result;
-  if (state.engine === 'llm') {
-    result = await translateWithLLM(raw, opts, state.llmConfig);
-  } else {
-    result = translateOffline(raw, opts);
+  // Fast instant offline path (used for initial hero boot preview or static GitHub Pages)
+  if (!useLocalAgent || !state.localAgentAvailable) {
+    const result = translateOffline(raw, opts);
+    if (!result.ok) {
+      showToast(result.error || '翻译失败');
+      return;
+    }
+    state.lastResult = result;
+    state.checkedProofs.clear();
+    renderResult(result);
+    if (orb && focusOrb) orb.pulse(650);
+    if (!silent) showToast('已按 @poteto 规则完成翻译');
+    return;
   }
 
+  // Real local Agent CLI translation (Zero API Key!)
+  state.translating = true;
+  activeController = new AbortController();
+  setLoadingUi(true);
+  if (orb && focusOrb) orb.setMode('thinking');
+
+  // Show immediate offline routing preview (domain/moves/principles) while local Agent thinks
+  const preview = translateOffline(raw, opts);
+  if (preview.ok) {
+    renderRoutingPreview(preview);
+  }
+
+  const result = await translateWithLocalAgent(raw, opts, { signal: activeController.signal });
+
+  activeController = null;
   state.translating = false;
-  if (translateBtn) translateBtn.disabled = false;
+  setLoadingUi(false);
   if (orb) {
     orb.setMode('idle');
-    orb.pulse(850);
+    orb.pulse(900);
+  }
+
+  if (result.aborted) {
+    if (state.lastResult) renderResult(state.lastResult);
+    showToast('已取消本次翻译');
+    return;
   }
 
   if (!result.ok) {
@@ -351,75 +381,29 @@ async function runTranslation({ focusOrb = true } = {}) {
   state.lastResult = result;
   state.checkedProofs.clear();
   renderResult(result);
+
+  if (!silent) {
+    if (result.mode === 'local-agent') {
+      const sec = result.elapsedMs ? `（${(result.elapsedMs / 1000).toFixed(1)}s）` : '';
+      showToast(`本机 ${result.agentName} 翻译完成${sec}`);
+    } else {
+      showToast('本机 Agent 繁忙，已自动用内置规则兜底');
+    }
+  }
 }
 
-function renderResult(result) {
-  if (!result) return;
+function renderRoutingPreview(result) {
   const isEn = state.lang === 'en';
-  const activePrompt = isEn ? result.prompts.en : result.prompts.zh;
-  result.activePrompt = activePrompt;
-
-  // Metrics Hairline
   const mDomain = $('#metric-domain');
-  const mRatio = $('#metric-ratio');
-  const mSignal = $('#metric-signal');
   const mMode = $('#metric-mode');
-
   if (mDomain) {
-    if (isEn) {
-      const suffix = result.domain.locked ? ' · Locked' : ' · Auto';
-      mDomain.textContent = `${result.domain.en || 'Engineering'}${suffix}`;
-    } else {
-      const suffix = result.domain.locked ? ' · 锁定' : ' · 识别';
-      mDomain.textContent = `${result.domain.zh}${suffix}`;
-    }
-  }
-  if (mRatio) {
-    mRatio.textContent = `${result.input.length} → ${activePrompt.length}`;
-  }
-  if (mSignal) {
-    mSignal.textContent = result.metrics.signalText;
+    mDomain.textContent = isEn
+      ? `${result.domain.en || 'Engineering'}${result.domain.locked ? ' · Locked' : ' · Auto'}`
+      : `${result.domain.zh}${result.domain.locked ? ' · 锁定' : ' · 识别'}`;
   }
   if (mMode) {
-    if (isEn) {
-      mMode.textContent =
-        result.mode === 'llm'
-          ? `LLM · ${result.llmModel || 'API'}`
-          : result.mode === 'offline-fallback'
-            ? 'Offline Fallback'
-            : 'Offline';
-    } else {
-      mMode.textContent =
-        result.mode === 'llm'
-          ? `LLM · ${result.llmModel || 'API'}`
-          : result.mode === 'offline-fallback'
-            ? '离线降级'
-            : '离线高精';
-    }
+    mMode.textContent = isEn ? 'Local Agent…' : '本机 Agent 思考中…';
   }
-
-  // Diagnosis line
-  const diagEl = $('#diagnosis-line');
-  if (diagEl) {
-    diagEl.textContent = isEn ? result.diagnosis.en : result.diagnosis.zh;
-  }
-
-  // Fallback / Engine Banner
-  const banner = $('#engine-banner');
-  if (banner) {
-    if (result.fallbackReason) {
-      banner.hidden = false;
-      banner.textContent = result.fallbackReason;
-    } else if (result.truncated) {
-      banner.hidden = false;
-      banner.textContent = '输入超过 4000 字上限，已按核心前 4000 字边界截断处理。';
-    } else {
-      banner.hidden = true;
-      banner.textContent = '';
-    }
-  }
-
-  // Matched Moves + Principles Capsules
   const capsuleEl = $('#matched-capsules');
   if (capsuleEl) {
     const moveHtml = result.moves
@@ -447,8 +431,90 @@ function renderResult(result) {
       .join('');
     capsuleEl.innerHTML = moveHtml + principleHtml;
   }
+}
 
-  // Term Anchor Replacements
+function renderResult(result) {
+  if (!result) return;
+  const isEn = state.lang === 'en';
+  const activePrompt = isEn ? result.prompts.en : result.prompts.zh;
+  result.activePrompt = activePrompt;
+
+  const mDomain = $('#metric-domain');
+  const mRatio = $('#metric-ratio');
+  const mSignal = $('#metric-signal');
+  const mMode = $('#metric-mode');
+
+  if (mDomain) {
+    if (isEn) {
+      mDomain.textContent = `${result.domain.en || 'Engineering'}${result.domain.locked ? ' · Locked' : ' · Auto'}`;
+    } else {
+      mDomain.textContent = `${result.domain.zh}${result.domain.locked ? ' · 锁定' : ' · 识别'}`;
+    }
+  }
+  if (mRatio) {
+    mRatio.textContent = `${result.input.length} → ${activePrompt.length}`;
+  }
+  if (mSignal) {
+    mSignal.textContent = result.metrics.signalText;
+  }
+  if (mMode) {
+    const secStr = result.elapsedMs ? ` · ${(result.elapsedMs / 1000).toFixed(1)}s` : '';
+    if (isEn) {
+      mMode.textContent =
+        result.mode === 'local-agent'
+          ? `Local ${result.agentId || 'Agent'}${secStr}`
+          : result.mode === 'offline-fallback'
+            ? 'Offline Fallback'
+            : 'Quick Preview';
+    } else {
+      mMode.textContent =
+        result.mode === 'local-agent'
+          ? `本机 ${result.agentId || 'Agent'}${secStr}`
+          : result.mode === 'offline-fallback'
+            ? '规则兜底'
+            : '规则快览';
+    }
+  }
+
+  const diagEl = $('#diagnosis-line');
+  if (diagEl) {
+    diagEl.textContent = isEn ? result.diagnosis.en : result.diagnosis.zh;
+  }
+
+  const banner = $('#engine-banner');
+  if (banner) {
+    if (result.fallbackReason) {
+      banner.hidden = false;
+      banner.textContent = result.fallbackReason;
+    } else if (result.truncated) {
+      banner.hidden = false;
+      banner.textContent = '输入超过 4000 字上限，已按核心前 4000 字边界截断处理。';
+    } else {
+      banner.hidden = true;
+      banner.textContent = '';
+    }
+  }
+
+  renderRoutingPreview(result);
+  if (mMode) {
+    const secStr = result.elapsedMs ? ` · ${(result.elapsedMs / 1000).toFixed(1)}s` : '';
+    if (isEn) {
+      mMode.textContent =
+        result.mode === 'local-agent'
+          ? `Local ${result.agentId || 'Agent'}${secStr}`
+          : result.mode === 'offline-fallback'
+            ? 'Offline Fallback'
+            : 'Quick Preview';
+    } else {
+      mMode.textContent =
+        result.mode === 'local-agent'
+          ? `本机 ${result.agentId || 'Agent'}${secStr}`
+          : result.mode === 'offline-fallback'
+            ? '规则兜底'
+            : '规则快览';
+    }
+  }
+
   const anchorEl = $('#anchor-row');
   if (anchorEl) {
     anchorEl.innerHTML = result.termAnchors
@@ -463,13 +529,11 @@ function renderResult(result) {
       .join('');
   }
 
-  // Prompt Text
   const outEl = $('#prompt-output');
   if (outEl) {
     outEl.textContent = activePrompt;
   }
 
-  // Verification Checklist (What Usually Lies)
   const proofEl = $('#proof-list');
   if (proofEl) {
     const items = isEn ? result.verification.en : result.verification.zh;
@@ -549,14 +613,12 @@ function renderPrinciplesDrawer() {
   }
 }
 
-/* ---------- Overlay Management (Drawer / API Modal / Share Modal) ---------- */
+/* ---------- Overlay Management ---------- */
 function closeAllOverlays() {
   $('#overlay-backdrop')?.classList.remove('is-open');
   $('#principles-drawer')?.classList.remove('is-open');
-  $('#api-modal')?.classList.remove('is-open');
   $('#share-modal')?.classList.remove('is-open');
   $('#principles-drawer')?.setAttribute('aria-hidden', 'true');
-  $('#api-modal')?.setAttribute('aria-hidden', 'true');
   $('#share-modal')?.setAttribute('aria-hidden', 'true');
 }
 
@@ -574,17 +636,6 @@ function openPrinciplesDrawer(highlightId = null) {
   const drawer = $('#principles-drawer');
   drawer?.classList.add('is-open');
   drawer?.setAttribute('aria-hidden', 'false');
-}
-
-function openApiModal() {
-  closeAllOverlays();
-  $('#api-base-url').value = state.llmConfig.baseUrl;
-  $('#api-model').value = state.llmConfig.model;
-  $('#api-key').value = state.llmConfig.apiKey;
-  $('#overlay-backdrop')?.classList.add('is-open');
-  const modal = $('#api-modal');
-  modal?.classList.add('is-open');
-  modal?.setAttribute('aria-hidden', 'false');
 }
 
 function refreshSharePreview() {
@@ -621,18 +672,6 @@ function openShareModal() {
   requestAnimationFrame(() => syncGlider($('#share-ratio-seg')));
 }
 
-function syncEngineStatusUi() {
-  const dot = $('#api-status-dot');
-  const configured = hasValidLlmConfig();
-  if (dot) {
-    dot.classList.toggle('is-llm', state.engine === 'llm' && configured);
-  }
-  const apiLabel = $('#api-btn-label');
-  if (apiLabel) {
-    apiLabel.textContent = configured ? 'API 已配置' : 'API 设置';
-  }
-}
-
 function escapeHtml(str) {
   return String(str || '')
     .replace(/&/g, '&amp;')
@@ -645,7 +684,6 @@ function escapeHtml(str) {
 function wireEvents() {
   document.addEventListener('pointerdown', spawnRipple);
 
-  // Top Language Segmented Switch
   $('#lang-seg')?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-lang]');
     if (!btn) return;
@@ -662,7 +700,6 @@ function wireEvents() {
     if (orb) orb.pulse(500);
   });
 
-  // Top Depth Segmented Switch (精炼 / 深度)
   $('#depth-seg')?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-depth]');
     if (!btn) return;
@@ -674,30 +711,10 @@ function wireEvents() {
     });
     syncGlider($('#depth-seg'));
     if ($('#prompt-input')?.value.trim()) {
-      runTranslation({ focusOrb: false });
+      runTranslation({ useLocalAgent: state.localAgentAvailable, focusOrb: true });
     }
   });
 
-  // Composer Engine Segmented Switch (离线高精 / 外部 LLM)
-  $('#engine-seg')?.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-engine]');
-    if (!btn) return;
-    const next = btn.dataset.engine === 'llm' ? 'llm' : 'offline';
-    if (next === 'llm' && !hasValidLlmConfig()) {
-      openApiModal();
-      showToast('先配置兼容 API（Key 仅存本地浏览器）');
-    }
-    state.engine = next;
-    $$('[data-engine]', $('#engine-seg')).forEach((b) => {
-      const active = b.dataset.engine === state.engine;
-      b.classList.toggle('is-active', active);
-      b.setAttribute('aria-checked', active ? 'true' : 'false');
-    });
-    syncGlider($('#engine-seg'));
-    syncEngineStatusUi();
-  });
-
-  // Domain Bar
   $('#domain-bar')?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-domain]');
     if (!btn) return;
@@ -709,11 +726,10 @@ function wireEvents() {
     });
     syncGlider($('#domain-bar'));
     if ($('#prompt-input')?.value.trim()) {
-      runTranslation({ focusOrb: false });
+      runTranslation({ useLocalAgent: false, focusOrb: false, silent: true });
     }
   });
 
-  // Input Area + Cmd/Ctrl+Enter
   const textarea = $('#prompt-input');
   let typingTimer = 0;
   textarea?.addEventListener('input', () => {
@@ -732,11 +748,18 @@ function wireEvents() {
   textarea?.addEventListener('keydown', (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       e.preventDefault();
-      runTranslation();
+      runTranslation({ useLocalAgent: true });
     }
   });
 
-  $('#btn-translate')?.addEventListener('click', () => runTranslation());
+  $('#btn-translate')?.addEventListener('click', () => runTranslation({ useLocalAgent: true }));
+
+  $('#btn-cancel')?.addEventListener('click', () => {
+    if (activeController) {
+      activeController.abort();
+      activeController = null;
+    }
+  });
 
   $('#btn-clear')?.addEventListener('click', () => {
     if (textarea) {
@@ -748,17 +771,16 @@ function wireEvents() {
     $$('.example-chip').forEach((c) => c.classList.remove('is-active'));
   });
 
-  // Pinned Principle Removal
   $('#pinned-bar')?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-unpin]');
     if (!btn) return;
     const id = btn.dataset.unpin;
     state.pinnedPrinciples = state.pinnedPrinciples.filter((p) => p !== id);
     renderPinnedBar();
-    if ($('#prompt-input')?.value.trim()) runTranslation({ focusOrb: false });
+    if ($('#prompt-input')?.value.trim()) runTranslation({ useLocalAgent: false, focusOrb: false, silent: true });
   });
 
-  // Example Chips Click -> Fill & Translate
+  // Clicking an example chip fills the text and immediately triggers real Local Agent translation
   $('#examples-grid')?.addEventListener('click', (e) => {
     const chip = e.target.closest('[data-example-id]');
     if (!chip) return;
@@ -768,17 +790,15 @@ function wireEvents() {
     if (textarea) textarea.value = ex.input;
     state.domain = 'auto';
     renderDomainBar();
-    runTranslation();
+    runTranslation({ useLocalAgent: true });
   });
 
-  // Right Column Principle Capsule Click -> Open Drawer Highlighted
   $('#matched-capsules')?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-open-principle]');
     if (!btn) return;
     openPrinciplesDrawer(btn.dataset.openPrinciple);
   });
 
-  // Copy Prompt Button
   $('#btn-copy')?.addEventListener('click', async () => {
     if (!state.lastResult) return;
     const text = state.lang === 'en' ? state.lastResult.prompts.en : state.lastResult.prompts.zh;
@@ -796,7 +816,6 @@ function wireEvents() {
     }
   });
 
-  // Copy Prompt + Checklist Button
   $('#btn-copy-proof')?.addEventListener('click', async () => {
     if (!state.lastResult) return;
     const list = state.lang === 'en' ? state.lastResult.verification.en : state.lastResult.verification.zh;
@@ -809,7 +828,6 @@ function wireEvents() {
     }
   });
 
-  // Proof Checklist Toggle
   $('#proof-list')?.addEventListener('click', (e) => {
     const item = e.target.closest('[data-proof-idx]');
     if (!item) return;
@@ -822,14 +840,11 @@ function wireEvents() {
     if (state.lastResult) renderResult(state.lastResult);
   });
 
-  // Top Bar Controls
   $('#btn-principles')?.addEventListener('click', () => openPrinciplesDrawer(null));
-  $('#btn-api')?.addEventListener('click', () => openApiModal());
   $('#btn-theme')?.addEventListener('click', () => {
     applyTheme(state.theme === 'dark' ? 'light' : 'dark');
   });
 
-  // Share Card Export Modal
   $('#btn-share')?.addEventListener('click', () => openShareModal());
   $('#share-ratio-seg')?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-ratio]');
@@ -849,7 +864,6 @@ function wireEvents() {
     showToast(`已导出 ${state.shareRatio} 高清对比图卡 PNG`);
   });
 
-  // Drawer Search & Filter & Pin
   $('#drawer-search')?.addEventListener('input', (e) => {
     state.drawerQuery = e.target.value;
     state.highlightedPrincipleId = null;
@@ -880,48 +894,9 @@ function wireEvents() {
     }
     renderPinnedBar();
     renderPrinciplesDrawer();
-    if ($('#prompt-input')?.value.trim()) runTranslation({ focusOrb: false });
+    if ($('#prompt-input')?.value.trim()) runTranslation({ useLocalAgent: false, focusOrb: false, silent: true });
   });
 
-  // API Modal Presets & Save
-  $('#preset-row')?.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-preset]');
-    if (!btn) return;
-    const preset = LLM_PRESETS[btn.dataset.preset];
-    if (!preset) return;
-    $('#api-base-url').value = preset.baseUrl;
-    $('#api-model').value = preset.model;
-    showToast(`已填充 ${preset.label} 接口模板`);
-  });
-
-  $('#btn-api-save')?.addEventListener('click', () => {
-    saveLlmConfig({
-      baseUrl: $('#api-base-url').value,
-      model: $('#api-model').value,
-      apiKey: $('#api-key').value,
-    });
-    syncEngineStatusUi();
-    closeAllOverlays();
-    showToast(hasValidLlmConfig() ? 'API 配置已保存至本地浏览器' : '配置已清空，保持免 Key 离线模式');
-  });
-
-  $('#btn-api-clear')?.addEventListener('click', () => {
-    saveLlmConfig({ baseUrl: '', model: '', apiKey: '' });
-    $('#api-base-url').value = '';
-    $('#api-model').value = '';
-    $('#api-key').value = '';
-    state.engine = 'offline';
-    $$('[data-engine]', $('#engine-seg')).forEach((b) => {
-      const active = b.dataset.engine === 'offline';
-      b.classList.toggle('is-active', active);
-      b.setAttribute('aria-checked', active ? 'true' : 'false');
-    });
-    syncGlider($('#engine-seg'));
-    syncEngineStatusUi();
-    showToast('已清除本地保存的 API Key');
-  });
-
-  // Close overlays
   $('#overlay-backdrop')?.addEventListener('click', closeAllOverlays);
   $$('[data-close-overlay]').forEach((btn) => btn.addEventListener('click', closeAllOverlays));
   document.addEventListener('keydown', (e) => {
@@ -933,7 +908,7 @@ function wireEvents() {
   });
 }
 
-function boot() {
+async function boot() {
   const savedTheme = (() => {
     try {
       return localStorage.getItem(STORAGE_KEYS.THEME);
@@ -947,22 +922,22 @@ function boot() {
   renderDomainBar();
   renderExamples();
   renderPinnedBar();
-  syncEngineStatusUi();
   wireEvents();
   bindCardSheen();
   bindPointerPull('.capsule-btn, .ui-btn-primary', 2.8);
 
-  // Pre-load first hero example so first-screen workspace is immediately alive
+  // Pre-load first hero example with instant preview so initial render is immediate
   const first = EXAMPLES[0];
   const textarea = $('#prompt-input');
   if (textarea && first) {
     textarea.value = first.input;
     const firstChip = $(`[data-example-id="${first.id}"]`);
     if (firstChip) firstChip.classList.add('is-active');
-    runTranslation({ focusOrb: false });
+    runTranslation({ useLocalAgent: false, focusOrb: false, silent: true });
   }
 
   requestAnimationFrame(syncAllGliders);
+  await probeLocalAgent();
 }
 
 boot();

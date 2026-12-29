@@ -10,7 +10,7 @@ import {
 import {
   detectDomain,
   translateOffline,
-  translateWithLLM,
+  translateWithLocalAgent,
   searchPrinciples,
 } from '../src/translator-engine.js';
 import { createStaticServer } from '../server.mjs';
@@ -138,11 +138,53 @@ test('16-principle search supports slug, Chinese keywords, English title, and mo
   assert.ok(byMove.every((p) => p.move === 'subtract'));
 });
 
-test('LLM engine gracefully falls back to offline result when API config is missing', async () => {
-  const res = await translateWithLLM('把页面改高级一点', { lang: 'zh' }, {});
+test('local agent bridge handles /api/agent-status and /api/translate cleanly without any API key', async () => {
+  const mockAgent = { id: 'agy', name: 'Antigravity (agy)', bin: '/mock/agy' };
+  const server = createStaticServer(undefined, {
+    agentDetector: () => [mockAgent],
+    agentRunner: async () => ({
+      diagnosisZh: '把“高级一点”替换为具体液态玻璃与阻尼动效参数。',
+      diagnosisEn: 'Replace vague polish requests with concrete glass and damped motion specs.',
+      promptZh: '目标：删除廉价渐变与粗阴影，按 Apple Liquid Glass 重构 UI。验收：2x 截图 + 0 console error。',
+      promptEn: 'Goal: strip generic gradients, apply concentric glass & damped springs. Proof: 2x screenshots + 0 errors.',
+      anchors: [{ raw: '高级一点', zh: '同心圆角 + 薄晶液态玻璃', en: 'Concentric radii + thin liquid glass' }],
+      verificationZh: [{ lie: '口头宣称变高级', check: '检查 2x Retina 实拍截图与 0 控制台报错' }],
+      verificationEn: [{ lie: 'Claims cleaner UI', check: 'Inspect 2x screenshots and zero console errors' }],
+    }),
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+
+  try {
+    const statusRes = await fetch(`http://127.0.0.1:${port}/api/agent-status`);
+    assert.equal(statusRes.status, 200);
+    const statusJson = await statusRes.json();
+    assert.equal(statusJson.available, true);
+    assert.equal(statusJson.activeAgent.id, 'agy');
+
+    const tr = await translateWithLocalAgent(
+      '把页面改高级一点',
+      { lang: 'zh' },
+      { endpoint: `http://127.0.0.1:${port}/api/translate` }
+    );
+    assert.equal(tr.ok, true);
+    assert.equal(tr.mode, 'local-agent');
+    assert.equal(tr.agentId, 'agy');
+    assert.ok(tr.prompts.zh.includes('Apple Liquid Glass'));
+    assert.ok(tr.prompts.en.includes('Concentric') || tr.prompts.en.includes('concentric'));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('local agent translator gracefully falls back to offline rules when endpoint is unreachable', async () => {
+  const res = await translateWithLocalAgent(
+    '把页面改高级一点',
+    { lang: 'zh' },
+    { endpoint: 'http://127.0.0.1:1/api/translate' }
+  );
   assert.equal(res.ok, true);
   assert.equal(res.mode, 'offline-fallback');
-  assert.ok(res.fallbackReason.includes('离线'));
   assert.ok(res.prompts.zh.length > 40);
 });
 
