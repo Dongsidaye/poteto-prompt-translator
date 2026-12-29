@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Poteto Prompt Translator · 土豆姐思维提示词翻译器</title>
-  <meta name="description" content="源自 Lauren Tan (@poteto) brainmaxxing 工程方法论的免 Key 提示词翻译器：将模糊大白话翻译为高密度术语锚点与实证验收指令。" />
+  <meta name="description" content="源自 Lauren Tan (@poteto) 工程方法论的极速本地提示词翻译器：0ms 常用快捷咒语 + 预热本机 Agent 实时流式精修，免填任何 API Key。" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='34%25' cy='30%25' r='68%25'%3E%3Cstop offset='0%25' stop-color='%23f6e7d4'/%3E%3Cstop offset='55%25' stop-color='%23d89b72'/%3E%3Cstop offset='100%25' stop-color='%232e6b54'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='28' fill='url(%23g)'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./styles/tokens.css" />
   <link rel="stylesheet" href="./styles/app.css" />
@@ -18,12 +18,12 @@
     <header class="top-bar" aria-label="主导航栏">
       <div class="top-bar-left">
         <div class="top-capsule brand-capsule">
-          <div class="orb-slot" title="Poteto WebGL2 Orb · 随输入与翻译状态响应">
+          <div class="orb-slot" title="Poteto WebGL2 Orb · 随输入与流式翻译响应">
             <canvas id="poteto-orb" width="84" height="84" aria-hidden="true"></canvas>
           </div>
           <div class="brand-meta">
             <h1 class="brand-title">Poteto Translator</h1>
-            <span class="brand-sub">@poteto · /no-prose 工程提示词翻译器</span>
+            <span class="brand-sub">土豆姐思维 · 极速提示词翻译器</span>
           </div>
         </div>
       </div>
@@ -46,9 +46,9 @@
 
       <div class="top-bar-right">
         <div class="top-capsule">
-          <span class="agent-status-pill" id="agent-status-pill" title="免填 API Key，直连本机已登录的 Agent CLI">
+          <span class="agent-status-pill" id="agent-status-pill" title="常驻预热本机 Agent，免填 API Key">
             <span class="status-dot" id="agent-status-dot" aria-hidden="true"></span>
-            <span id="agent-status-label">检测本机 Agent…</span>
+            <span id="agent-status-label">本机 Agent 预热中…</span>
           </span>
           <span class="capsule-divider" aria-hidden="true"></span>
           <button type="button" class="capsule-btn" id="btn-principles">
@@ -62,111 +62,110 @@
       </div>
     </header>
 
-    <!-- Main One-Screen Dual-Column Workspace -->
-    <main class="workspace-grid">
-      <!-- Left Floating Island: Domain + Plain Input + Example Chips -->
-      <section class="glass-island" aria-label="大白话输入工作区">
-        <div class="glass-card">
-          <div class="card-header">
-            <span class="card-kicker"><span class="kicker-index">01</span> 场景路由 · Domain</span>
-            <span class="card-sub-hint">自动识别或手动锁定领域词库</span>
+    <!-- Primary Side-by-Side Workspace: Input LEFT -> Translated Result RIGHT (EYE LEVEL!) -->
+    <main class="main-stack">
+      <section class="hero-pair" aria-label="核心翻译工作区">
+        <!-- Left Island: Plain Request Input -->
+        <div class="glass-island hero-island">
+          <div class="glass-card hero-card">
+            <div class="card-header">
+              <span class="card-kicker"><span class="kicker-index">01</span> 说大白话 · Plain Request</span>
+              <div class="seg-control speed-seg" id="speed-seg" data-glider-group role="radiogroup" aria-label="响应速度模式">
+                <span class="seg-glider" aria-hidden="true"></span>
+                <button type="button" class="seg-btn is-active" data-speed="hybrid" role="radio" aria-checked="true" title="0.01s 先秒出可用初稿，同时本机预热 Agent 流式精修">秒出 + AI精修</button>
+                <button type="button" class="seg-btn" data-speed="instant" role="radio" aria-checked="false" title="纯本地毫秒级直出，零等待">纯秒出</button>
+              </div>
+            </div>
+
+            <div class="domain-bar" id="domain-bar" data-glider-group role="radiogroup" aria-label="领域选择"></div>
+
+            <textarea
+              id="prompt-input"
+              class="prompt-textarea hero-textarea"
+              placeholder="直接输入你的大白话，例如：帮我把这个页面改得高级一点、丝滑一点，别像 AI 写的廉价模板……"
+              spellcheck="false"
+              aria-label="输入大白话需求"
+            ></textarea>
+
+            <div class="pinned-bar" id="pinned-bar" hidden></div>
+
+            <div class="composer-footer">
+              <div class="composer-meta">
+                <span id="char-count">0 字</span>
+                <span>·</span>
+                <span id="composer-engine-hint">免 Key · 0.01s 秒出 + 本机 AI 流式精修</span>
+              </div>
+              <div class="composer-actions">
+                <button type="button" class="ui-btn ui-btn-sm" id="btn-cancel" hidden>停止精修</button>
+                <button type="button" class="ui-btn ui-btn-sm" id="btn-clear">清空</button>
+                <button type="button" class="ui-btn ui-btn-primary" id="btn-translate">
+                  <span id="btn-translate-label">立即翻译</span>
+                  <span class="kbd-hint">⌘↵</span>
+                </button>
+              </div>
+            </div>
           </div>
-          <div class="domain-bar" id="domain-bar" data-glider-group role="radiogroup" aria-label="领域选择"></div>
         </div>
 
-        <div class="glass-card composer-card">
-          <div class="card-header">
-            <span class="card-kicker"><span class="kicker-index">02</span> 大白话需求 · Plain Request</span>
-            <span class="card-sub-hint" id="composer-engine-hint">免 Key · 直连本机 Agent</span>
-          </div>
-
-          <textarea
-            id="prompt-input"
-            class="prompt-textarea"
-            placeholder="输入你本来想对 AI 说的大白话，例如：帮我把这个页面改得高级一点、丝滑一点，别像 AI 写的模板……"
-            spellcheck="false"
-            aria-label="输入大白话需求"
-          ></textarea>
-
-          <div class="pinned-bar" id="pinned-bar" hidden></div>
-
-          <div class="composer-footer">
-            <div class="composer-meta">
-              <span id="char-count">0 字</span>
-              <span>·</span>
-              <span>源自 Lauren Tan (@poteto)</span>
+        <!-- Right Island: TRANSLATED PROMPT FIRST, FRONT AND CENTER! -->
+        <div class="glass-island hero-island">
+          <div class="glass-card hero-card result-hero-card">
+            <div class="output-toolbar">
+              <div class="result-title-group">
+                <span class="card-kicker"><span class="kicker-index">02</span> 翻译结果 · 直接复制发给 AI</span>
+                <span class="result-speed-badge" id="result-speed-badge">就绪</span>
+              </div>
+              <div class="output-tools-right">
+                <button type="button" class="ui-btn ui-btn-sm" id="btn-share">导出图卡</button>
+                <button type="button" class="ui-btn ui-btn-primary" id="btn-copy">一键复制</button>
+              </div>
             </div>
-            <div class="composer-actions">
-              <button type="button" class="ui-btn ui-btn-sm" id="btn-cancel" hidden>取消</button>
-              <button type="button" class="ui-btn ui-btn-sm" id="btn-clear">清空</button>
-              <button type="button" class="ui-btn ui-btn-primary" id="btn-translate">
-                <span id="btn-translate-label">立即翻译</span>
-                <span class="kbd-hint">⌘↵</span>
-              </button>
+
+            <div class="engine-banner" id="engine-banner" hidden></div>
+
+            <pre class="prompt-output-box hero-output-box" id="prompt-output" tabindex="0"></pre>
+
+            <!-- Compact Diagnostics & Collapsible Details BELOW the result (never pushes result down!) -->
+            <div class="result-foot-meta">
+              <div class="capsule-strip compact-strip" id="matched-capsules"></div>
+              <details class="details-panel" id="details-panel">
+                <summary class="details-summary">
+                  <span>术语替换 · 意图诊断 · 防翻车验收清单</span>
+                  <span class="details-metrics" id="details-metrics">0 → 0</span>
+                </summary>
+                <div class="details-body">
+                  <p class="diagnosis-line" id="diagnosis-line"></p>
+                  <div class="anchor-row" id="anchor-row" aria-label="专业术语锚点替换"></div>
+                  <div class="proof-head-mini">
+                    <span class="mini-kicker">实证验收清单（What Usually Lies）</span>
+                    <button type="button" class="ui-btn ui-btn-sm" id="btn-copy-proof">复制清单</button>
+                  </div>
+                  <ul class="proof-list" id="proof-list"></ul>
+                </div>
+              </details>
             </div>
           </div>
-        </div>
-
-        <div class="glass-card">
-          <div class="card-header">
-            <span class="card-kicker"><span class="kicker-index">03</span> 一键体验样例 · Presets</span>
-            <span class="card-sub-hint">覆盖 5 大高频场景与架构重构</span>
-          </div>
-          <div class="examples-grid" id="examples-grid"></div>
         </div>
       </section>
 
-      <!-- Right Floating Island: Diagnosis + Anchors + Prompt + Proof -->
-      <section class="glass-island" aria-label="工程级提示词输出区">
-        <div class="glass-card diagnosis-card">
-          <div class="card-header">
-            <span class="card-kicker"><span class="kicker-index">04</span> 意图诊断与原则路由 · Routing</span>
-            <span class="card-sub-hint">点击原则胶囊可直达速查释义</span>
-          </div>
-
-          <div class="metrics-hairline" aria-label="翻译对比指标">
-            <div class="metric-cell">
-              <span class="metric-label">命中领域</span>
-              <span class="metric-value" id="metric-domain">自动识别</span>
+      <!-- Full-Width Quick Presets Shelf: 10 Viral Battle-Tested @poteto One-Click Commands (0ms!) -->
+      <section class="glass-island presets-island" aria-label="土豆姐全网高赞高频快捷指令">
+        <div class="glass-card presets-card">
+          <div class="presets-head">
+            <div class="presets-title-wrap">
+              <span class="card-kicker"><span class="kicker-index">03</span> 土豆姐高频快捷指令库 · 0ms 秒复制 / 秒套用</span>
+              <span class="card-sub-hint">整理自 Lauren Tan 一手访谈与开源仓高频实战咒语，点「复制」立刻用，点「套用」直接融合你的需求</span>
             </div>
-            <div class="metric-cell">
-              <span class="metric-label">字数变化</span>
-              <span class="metric-value is-mono" id="metric-ratio">0 → 0</span>
-            </div>
-            <div class="metric-cell">
-              <span class="metric-label">信噪比估算</span>
-              <span class="metric-value is-mono" id="metric-signal">--</span>
-            </div>
-            <div class="metric-cell">
-              <span class="metric-label">当前引擎</span>
-              <span class="metric-value" id="metric-mode">离线高精</span>
+            <div class="preset-cat-row" id="preset-cat-row" role="tablist" aria-label="快捷指令分类">
+              <button type="button" class="filter-chip is-active" data-preset-cat="all">全部 10 条</button>
+              <button type="button" class="filter-chip" data-preset-cat="align">对齐防跑偏</button>
+              <button type="button" class="filter-chip" data-preset-cat="proof">实证防嘴硬</button>
+              <button type="button" class="filter-chip" data-preset-cat="design">UI 与审美</button>
+              <button type="button" class="filter-chip" data-preset-cat="eng">架构与 Debug</button>
             </div>
           </div>
 
-          <p class="diagnosis-line" id="diagnosis-line">输入大白话后，自动识别模糊词并匹配 @poteto 六大思维招式与十六条工程原则。</p>
-
-          <div class="capsule-strip" id="matched-capsules"></div>
-          <div class="anchor-row" id="anchor-row" aria-label="专业术语锚点替换"></div>
-        </div>
-
-        <div class="glass-card output-card">
-          <div class="output-toolbar">
-            <span class="card-kicker"><span class="kicker-index">05</span> 精炼工程提示词 · Translated Spec</span>
-            <div class="output-tools-right">
-              <button type="button" class="ui-btn ui-btn-sm" id="btn-share">导出对比图卡</button>
-              <button type="button" class="ui-btn ui-btn-sm ui-btn-primary" id="btn-copy">一键复制</button>
-            </div>
-          </div>
-          <div class="engine-banner" id="engine-banner" hidden></div>
-          <pre class="prompt-output-box" id="prompt-output" tabindex="0"></pre>
-        </div>
-
-        <div class="glass-card">
-          <div class="card-header">
-            <span class="card-kicker"><span class="kicker-index">06</span> 实证验收清单 · What Usually Lies</span>
-            <button type="button" class="ui-btn ui-btn-sm" id="btn-copy-proof">复制清单</button>
-          </div>
-          <ul class="proof-list" id="proof-list"></ul>
+          <div class="quick-presets-grid" id="quick-presets-grid"></div>
         </div>
       </section>
     </main>

@@ -5,21 +5,25 @@ import {
   PRINCIPLES,
   MOVES,
   EXAMPLES,
+  QUICK_PRESETS,
   POTETO_META,
 } from '../src/poteto-kb.js';
 import {
   detectDomain,
   translateOffline,
   translateWithLocalAgent,
+  streamLocalAgentTranslation,
   searchPrinciples,
 } from '../src/translator-engine.js';
 import { createStaticServer } from '../server.mjs';
 import { wrapTextLines, buildShareCardCopy } from '../src/share-card.js';
 
-test('knowledge base contains exact 6 moves and 16 official @poteto principles', () => {
+test('knowledge base contains exact 6 moves, 16 official @poteto principles, and 10 viral quick presets', () => {
   assert.equal(MOVES.length, 6);
   assert.equal(PRINCIPLES.length, 16);
   assert.equal(EXAMPLES.length, 6);
+  assert.equal(QUICK_PRESETS.length, 10);
+  assert.ok(QUICK_PRESETS.every((q) => q.promptZh.length > 20 && q.promptEn.length > 20));
   assert.ok(POTETO_META.repos.includes('poteto/brainmaxxing'));
 
   const expectedSlugs = [
@@ -172,6 +176,45 @@ test('local agent bridge handles /api/agent-status and /api/translate cleanly wi
     assert.equal(tr.agentId, 'agy');
     assert.ok(tr.prompts.zh.includes('Apple Liquid Glass'));
     assert.ok(tr.prompts.en.includes('Concentric') || tr.prompts.en.includes('concentric'));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('SSE streaming endpoint streams deltas and serves repeated calls from 1ms LRU cache', async () => {
+  let calls = 0;
+  const mockAgent = { id: 'agy', name: 'Antigravity (gemini-helium-low)', bin: '/mock/agy' };
+  const server = createStaticServer(undefined, {
+    agentDetector: () => [mockAgent],
+    agentRunner: async () => {
+      calls++;
+      return '1. 目标与减法：删除多余装饰与弹跳动画。\n2. 专业锚点：仅动 transform/opacity。\n3. 实证验收：附 2x 截图与 0 报错日志。';
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+
+  try {
+    const deltas = [];
+    const r1 = await streamLocalAgentTranslation(
+      '把这个按钮改高级一点',
+      { lang: 'zh', depth: 'concise' },
+      { endpoint: `http://127.0.0.1:${port}/api/translate-stream`, onDelta: (t) => deltas.push(t) }
+    );
+    assert.equal(r1.ok, true);
+    assert.equal(r1.mode, 'local-agent');
+    assert.equal(r1.cached, false);
+    assert.ok(deltas.length >= 1);
+    assert.equal(calls, 1);
+
+    const r2 = await streamLocalAgentTranslation(
+      '把这个按钮改高级一点',
+      { lang: 'zh', depth: 'concise' },
+      { endpoint: `http://127.0.0.1:${port}/api/translate-stream` }
+    );
+    assert.equal(r2.ok, true);
+    assert.equal(r2.cached, true);
+    assert.equal(calls, 1);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

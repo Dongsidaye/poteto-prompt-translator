@@ -626,4 +626,114 @@ export function searchPrinciples(query = '', moveFilter = 'all') {
   });
 }
 
+/**
+ * (C) Live SSE Streaming Translation via Warm Persistent Local Agent
+ * Streams token deltas live into the top-right result box (~4-6s warm, ~1ms cached)!
+ */
+export async function streamLocalAgentTranslation(
+  rawInput,
+  options = {},
+  { signal, endpoint = '/api/translate-stream', onDelta } = {}
+) {
+  const baseline = translateOffline(rawInput, options);
+  if (!baseline.ok) return baseline;
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal,
+      body: JSON.stringify({
+        input: baseline.input,
+        domain: baseline.domain.zh,
+        depth: baseline.depth,
+        lang: baseline.lang,
+        presetHint: options.presetHint || '',
+        pinnedPrinciples: options.pinnedPrinciples || [],
+        routedMoves: baseline.moves.map((m) => `${m.zh} (${m.en})`),
+        routedPrinciples: baseline.principles.map((p) => `${p.id}: ${p.en}`),
+      }),
+    });
+
+    if (!res.ok || !res.body) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let streamedText = '';
+    let donePayload = null;
+    let streamError = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const chunks = buffer.split('\n\n');
+      buffer = chunks.pop() || '';
+
+      for (const chunk of chunks) {
+        const lines = chunk.split('\n');
+        let evName = 'message';
+        let dataLine = '';
+        for (const line of lines) {
+          if (line.startsWith('event:')) evName = line.slice(6).trim();
+          else if (line.startsWith('data:')) dataLine += line.slice(5).trim();
+        }
+        if (!dataLine) continue;
+        let parsed;
+        try { parsed = JSON.parse(dataLine); } catch { continue; }
+
+        if (evName === 'delta' && typeof parsed.text === 'string') {
+          streamedText += parsed.text;
+          onDelta?.(streamedText);
+        } else if (evName === 'done') {
+          donePayload = parsed;
+        } else if (evName === 'error') {
+          streamError = parsed.error || '本机 Agent 翻译失败';
+        }
+      }
+    }
+
+    if (streamError) throw new Error(streamError);
+
+    const finalText = String(donePayload?.prompt || streamedText || '').trim();
+    if (!finalText) throw new Error('本机 Agent 返回为空');
+
+    const prompts = { ...baseline.prompts };
+    if (baseline.lang === 'en') prompts.en = finalText;
+    else prompts.zh = finalText;
+
+    const metrics = computeMetrics(
+      baseline.input,
+      finalText,
+      baseline.termAnchors.length,
+      baseline.principles.length
+    );
+
+    return {
+      ...baseline,
+      mode: 'local-agent',
+      cached: Boolean(donePayload?.cached),
+      agentName: donePayload?.agent?.name || '本机 Agent',
+      agentId: donePayload?.agent?.id || 'agy',
+      elapsedMs: Number(donePayload?.elapsedMs) || 0,
+      prompts,
+      activePrompt: finalText,
+      metrics,
+    };
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      return { ok: false, aborted: true, error: '已停止本机 AI 精修，保留当前可用结果' };
+    }
+    return {
+      ...baseline,
+      mode: 'offline-fallback',
+      fallbackReason: '',
+    };
+  }
+}
+
 export { MOVES, PRINCIPLES, DOMAINS };

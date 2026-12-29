@@ -1,26 +1,28 @@
 /**
- * Poteto Prompt Translator — Interactive Controller (Zero-Dep Native ES Module)
- * - Zero API Key: automatically connects to your authenticated local Agent CLI via server.mjs
- * - Graceful offline fallback on static hosting (e.g. GitHub Pages)
- * - Spring glider segmented controls, pointer pull, card edge sheen, click water ripples
- * - 16 @poteto principles searchable drawer + pin-to-prompt injection
- * - 2x Retina PNG comparison card export (3:4 & 16:9)
+ * Poteto Prompt Translator — Fast, Eye-Level Interactive Controller
+ * - Layout: Input LEFT -> Translated Result RIGHT (front & center, zero hunting!)
+ * - Speed: 0ms one-click viral presets + 5ms instant rule draft + warm persistent local Agent SSE streaming (~5s, <2ms cached)
+ * - ZERO API Key modal, ZERO clutter
  */
 
-import { DOMAINS, EXAMPLES, MOVES, PRINCIPLES, PRINCIPLE_BY_ID } from './poteto-kb.js';
-import { searchPrinciples, translateOffline, translateWithLocalAgent } from './translator-engine.js';
+import { DOMAINS, MOVES, PRINCIPLES, PRINCIPLE_BY_ID, QUICK_PRESETS } from './poteto-kb.js';
+import { searchPrinciples, streamLocalAgentTranslation, translateOffline } from './translator-engine.js';
 import { createPotetoOrb } from './orb-webgl.js';
 import { downloadShareCard, renderShareCard } from './share-card.js';
 
 const STORAGE_KEYS = Object.freeze({
   THEME: 'poteto_ui_mode_v1',
+  SPEED: 'poteto_speed_mode_v1',
 });
 
 const state = {
   theme: 'light',
   lang: 'zh',
   depth: 'concise',
+  speedMode: 'hybrid', // 'hybrid' (5ms draft + warm AI stream) | 'instant' (pure 5ms)
   domain: 'auto',
+  presetCat: 'all',
+  activePresetHint: '',
   pinnedPrinciples: [],
   drawerMoveFilter: 'all',
   drawerQuery: '',
@@ -30,8 +32,9 @@ const state = {
   lastResult: null,
   lastShareCard: null,
   localAgentAvailable: false,
+  localAgentWarmed: false,
   localAgentName: '',
-  translating: false,
+  streaming: false,
 };
 
 let orb = null;
@@ -51,10 +54,34 @@ function showToast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     el.classList.remove('is-visible');
-  }, 2400);
+  }, 2200);
 }
 
-/* ---------- Probe Local Agent CLI via server.mjs ---------- */
+async function copyText(text, successMsg = '已复制到剪贴板') {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(successMsg);
+  } catch {
+    const helper = document.createElement('textarea');
+    helper.value = text;
+    document.body.appendChild(helper);
+    helper.select();
+    document.execCommand('copy');
+    helper.remove();
+    showToast(successMsg);
+  }
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/* ---------- Probe Warm Local Agent ---------- */
 async function probeLocalAgent() {
   const dot = $('#agent-status-dot');
   const label = $('#agent-status-label');
@@ -66,21 +93,30 @@ async function probeLocalAgent() {
     const json = await res.json();
     if (json?.ok && json.available && json.activeAgent) {
       state.localAgentAvailable = true;
+      state.localAgentWarmed = Boolean(json.warmed);
       state.localAgentName = json.activeAgent.name;
       if (dot) dot.classList.remove('is-offline');
-      if (label) label.textContent = `本机 Agent · ${json.activeAgent.id}`;
-      if (hint) hint.textContent = `免 Key · 直连 ${json.activeAgent.name}`;
+      if (label) label.textContent = json.warmed ? '本机 AI 已预热' : '本机 AI 就绪';
+      if (hint) {
+        hint.textContent = state.speedMode === 'instant'
+          ? '纯秒出模式 · <5ms 瞬时直出'
+          : '免 Key · 0.01s 秒出初稿 + 本机预热 AI 流式精修';
+      }
+      // Poll once after 4s if still warming so pill updates to "已预热"
+      if (!json.warmed) {
+        setTimeout(() => probeLocalAgent().catch(() => {}), 4200);
+      }
       return;
     }
   } catch {
-    // Pure static hosting (e.g. GitHub Pages)
+    // Pure static hosting (GitHub Pages)
   }
 
   state.localAgentAvailable = false;
-  state.localAgentName = '';
+  state.localAgentWarmed = false;
   if (dot) dot.classList.add('is-offline');
-  if (label) label.textContent = '离线规则模式';
-  if (hint) hint.textContent = '纯静态环境 · 内置规则即时翻译';
+  if (label) label.textContent = '极速离线模式';
+  if (hint) hint.textContent = '纯静态环境 · 5ms 本地规则秒出';
 }
 
 /* ---------- Spring Pointer Pull & Click Water Ripple ---------- */
@@ -103,7 +139,7 @@ function stepSpring(s, target, omega, zeta, dt) {
   return Math.abs(s.x - target) >= 1e-4 || Math.abs(s.v) >= 1e-4;
 }
 
-function bindPointerPull(selector, maxPull = 2.8) {
+function bindPointerPull(selector, maxPull = 2.6) {
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   if (reduced) return;
 
@@ -127,7 +163,7 @@ function bindPointerPull(selector, maxPull = 2.8) {
         el.classList.remove('is-pulling');
       } else {
         el.classList.add('is-pulling');
-        el.style.transform = `translate3d(${sx.x.toFixed(2)}px, ${sy.y?.toFixed ? sy.y.toFixed(2) : sy.x.toFixed(2)}px, 0)`;
+        el.style.transform = `translate3d(${sx.x.toFixed(2)}px, ${sy.x.toFixed(2)}px, 0)`;
       }
       if (a || b) {
         rafId = requestAnimationFrame(tick);
@@ -136,9 +172,7 @@ function bindPointerPull(selector, maxPull = 2.8) {
         lastTs = 0;
       }
     };
-    const wake = () => {
-      if (!rafId) rafId = requestAnimationFrame(tick);
-    };
+    const wake = () => { if (!rafId) rafId = requestAnimationFrame(tick); };
 
     el.addEventListener('pointermove', (e) => {
       const r = el.getBoundingClientRect();
@@ -147,11 +181,7 @@ function bindPointerPull(selector, maxPull = 2.8) {
       ty = Math.max(-maxPull, Math.min(maxPull, (((e.clientY - r.top) / r.height - 0.5) * 2) * maxPull));
       wake();
     });
-    const reset = () => {
-      tx = 0;
-      ty = 0;
-      wake();
-    };
+    const reset = () => { tx = 0; ty = 0; wake(); };
     el.addEventListener('pointerleave', reset);
     el.addEventListener('pointercancel', reset);
   });
@@ -168,7 +198,7 @@ function bindCardSheen() {
 }
 
 function spawnRipple(e) {
-  const btn = e.target.closest('.ui-btn, .capsule-btn, .example-chip, .modal-btn, .principle-badge');
+  const btn = e.target.closest('.ui-btn, .capsule-btn, .modal-btn, .principle-badge, .qp-btn');
   if (!btn) return;
   const r = btn.getBoundingClientRect();
   const size = Math.max(r.width, r.height) * 0.85;
@@ -182,7 +212,7 @@ function spawnRipple(e) {
   wave.addEventListener('animationend', () => wave.remove(), { once: true });
 }
 
-/* ---------- Shared Spring Glider Positioning ---------- */
+/* ---------- Shared Spring Gliders ---------- */
 function syncGlider(container) {
   if (!container) return;
   const glider = $('.seg-glider', container);
@@ -203,24 +233,17 @@ function applyTheme(mode, persist = true) {
   const btn = $('#btn-theme');
   if (btn) {
     btn.setAttribute('aria-pressed', state.theme === 'dark' ? 'true' : 'false');
-    btn.title = state.theme === 'dark' ? '切换暖白日间模式' : '切换曜石黑夜模式';
     const label = $('.theme-label', btn);
     if (label) label.textContent = state.theme === 'dark' ? '日间' : '夜色';
   }
   if (orb) orb.setDark(state.theme === 'dark');
   if (persist) {
-    try {
-      localStorage.setItem(STORAGE_KEYS.THEME, state.theme);
-    } catch {
-      // ignore
-    }
+    try { localStorage.setItem(STORAGE_KEYS.THEME, state.theme); } catch { /* ignore */ }
   }
-  if ($('#share-modal')?.classList.contains('is-open')) {
-    refreshSharePreview();
-  }
+  if ($('#share-modal')?.classList.contains('is-open')) refreshSharePreview();
 }
 
-/* ---------- Render Domain Bar & Examples ---------- */
+/* ---------- Domain Bar, Quick Presets, Pinned Bar ---------- */
 function renderDomainBar() {
   const bar = $('#domain-bar');
   if (!bar) return;
@@ -237,173 +260,224 @@ function renderDomainBar() {
   requestAnimationFrame(() => syncGlider(bar));
 }
 
-function renderExamples() {
-  const grid = $('#examples-grid');
+function renderQuickPresets() {
+  const grid = $('#quick-presets-grid');
   if (!grid) return;
-  grid.innerHTML = EXAMPLES.map(
-    (ex) => `
-      <button type="button" class="example-chip" data-example-id="${ex.id}">
-        <span class="example-chip-top">
-          <span class="example-chip-domain">${ex.titleZh}</span>
-          <span class="example-chip-move">${ex.moveHint}</span>
-        </span>
-        <span class="example-chip-text">${escapeHtml(ex.input)}</span>
-      </button>`
-  ).join('');
+  const isEn = state.lang === 'en';
+  const filtered = state.presetCat === 'all'
+    ? QUICK_PRESETS
+    : QUICK_PRESETS.filter((p) => p.category === state.presetCat);
+
+  grid.innerHTML = filtered
+    .map(
+      (p) => `
+        <article class="qp-card" data-qp-id="${p.id}">
+          <div class="qp-top">
+            <span class="qp-title">${escapeHtml(isEn ? p.titleEn : p.titleZh)}</span>
+            <span class="qp-badge">${escapeHtml(p.badge)}</span>
+          </div>
+          <p class="qp-desc">${escapeHtml(p.descZh)}</p>
+          <div class="qp-actions">
+            <button type="button" class="qp-btn qp-btn-copy" data-qp-copy="${p.id}">0ms 复制</button>
+            <button type="button" class="qp-btn qp-btn-apply" data-qp-apply="${p.id}">套用翻译</button>
+          </div>
+        </article>`
+    )
+    .join('');
 }
 
 function renderPinnedBar() {
   const bar = $('#pinned-bar');
   if (!bar) return;
-  if (state.pinnedPrinciples.length === 0) {
+  const tags = [];
+  if (state.activePresetHint) {
+    tags.push(`
+      <span class="pinned-tag is-preset">
+        <span>套用：${escapeHtml(state.activePresetHint)}</span>
+        <button type="button" class="pinned-remove" data-clear-preset aria-label="取消套用">×</button>
+      </span>`);
+  }
+  state.pinnedPrinciples.forEach((id) => {
+    const p = PRINCIPLE_BY_ID[id];
+    if (!p) return;
+    tags.push(`
+      <span class="pinned-tag">
+        <span>${escapeHtml(p.en)}</span>
+        <button type="button" class="pinned-remove" data-unpin="${p.id}" aria-label="移除 ${escapeHtml(p.en)}">×</button>
+      </span>`);
+  });
+
+  if (!tags.length) {
     bar.hidden = true;
     bar.innerHTML = '';
     return;
   }
   bar.hidden = false;
-  bar.innerHTML = `
-    <span class="pinned-label">已注入原则</span>
-    ${state.pinnedPrinciples
-      .map((id) => {
-        const p = PRINCIPLE_BY_ID[id];
-        if (!p) return '';
-        return `
-          <span class="pinned-tag">
-            <span>${escapeHtml(p.en)}</span>
-            <button type="button" class="pinned-remove" data-unpin="${p.id}" aria-label="移除 ${escapeHtml(p.en)}">×</button>
-          </span>`;
-      })
-      .join('')}
-  `;
+  bar.innerHTML = `<span class="pinned-label">已注入</span>${tags.join('')}`;
 }
 
-/* ---------- Core Translation Flow ---------- */
-function setLoadingUi(loading) {
-  const translateBtn = $('#btn-translate');
-  const translateLabel = $('#btn-translate-label');
+/* ---------- Core Translation: 5ms Instant First Draft + Live Warm Agent SSE Stream ---------- */
+function flashResultBox() {
+  const card = $('.result-hero-card');
+  if (!card) return;
+  card.classList.remove('is-flashed');
+  void card.offsetWidth;
+  card.classList.add('is-flashed');
+}
+
+function setStreamingUi(streaming, { badgeText = '' } = {}) {
+  state.streaming = streaming;
   const cancelBtn = $('#btn-cancel');
+  const badge = $('#result-speed-badge');
   const outEl = $('#prompt-output');
 
   clearInterval(elapsedTimer);
-  if (loading) {
+  if (cancelBtn) cancelBtn.hidden = !streaming;
+  if (outEl) outEl.classList.toggle('is-streaming', streaming);
+
+  if (streaming) {
     const startMs = Date.now();
-    if (translateBtn) translateBtn.disabled = true;
-    if (cancelBtn) cancelBtn.hidden = false;
-    if (translateLabel) translateLabel.textContent = 'Agent 思考中 · 0s';
-    if (outEl) {
-      outEl.classList.add('is-loading');
-      outEl.textContent = `正在调用本机 ${state.localAgentName || 'Agent'} 按 @poteto 思维精准翻译中…`;
+    if (badge) {
+      badge.classList.add('is-live');
+      badge.textContent = badgeText || '本机 AI 精修中 · 0.0s';
     }
     elapsedTimer = setInterval(() => {
-      const sec = Math.floor((Date.now() - startMs) / 1000);
-      if (translateLabel) translateLabel.textContent = `Agent 思考中 · ${sec}s`;
-    }, 500);
-  } else {
-    if (translateBtn) translateBtn.disabled = false;
-    if (cancelBtn) cancelBtn.hidden = true;
-    if (translateLabel) translateLabel.textContent = '立即翻译';
-    if (outEl) outEl.classList.remove('is-loading');
+      const sec = ((Date.now() - startMs) / 1000).toFixed(1);
+      if (badge) badge.textContent = `本机 AI 精修中 · ${sec}s`;
+    }, 100);
+  } else if (badge) {
+    badge.classList.remove('is-live');
+    if (badgeText) badge.textContent = badgeText;
   }
 }
 
-async function runTranslation({ useLocalAgent = true, focusOrb = true, silent = false } = {}) {
+async function runTranslation({ allowAiStream = true, focusOrb = true, silent = false } = {}) {
   const textarea = $('#prompt-input');
   const raw = textarea ? textarea.value : '';
   const charEl = $('#char-count');
   if (charEl) charEl.textContent = `${raw.trim().length} 字`;
 
   if (!raw.trim()) {
-    showToast('先输入一句大白话，或点选下方样例');
+    showToast('先输入一句大白话，或直接点下方高频快捷指令');
     return;
   }
 
-  // Abort any in-flight agent call before starting a new one
+  // Cancel previous in-flight stream immediately
   if (activeController) {
     activeController.abort();
     activeController = null;
   }
 
+  const t0 = performance.now();
   const opts = {
     domain: state.domain,
     lang: state.lang,
     depth: state.depth,
+    presetHint: state.activePresetHint,
     pinnedPrinciples: state.pinnedPrinciples,
   };
 
-  // Fast instant offline path (used for initial hero boot preview or static GitHub Pages)
-  if (!useLocalAgent || !state.localAgentAvailable) {
-    const result = translateOffline(raw, opts);
-    if (!result.ok) {
-      showToast(result.error || '翻译失败');
-      return;
-    }
-    state.lastResult = result;
-    state.checkedProofs.clear();
-    renderResult(result);
-    if (orb && focusOrb) orb.pulse(650);
-    if (!silent) showToast('已按 @poteto 规则完成翻译');
+  // STEP 1 (<5ms): INSTANT usable draft right in the big top-right result box!
+  const instant = translateOffline(raw, opts);
+  if (!instant.ok) {
+    showToast(instant.error || '翻译失败');
+    return;
+  }
+  const instantMs = Math.max(1, Math.round(performance.now() - t0));
+  state.lastResult = instant;
+  state.checkedProofs.clear();
+  renderResult(instant, { speedBadge: `秒出可用 · ${instantMs}ms` });
+  flashResultBox();
+  if (orb && focusOrb) orb.pulse(550);
+
+  const shouldStream = allowAiStream && state.speedMode === 'hybrid' && state.localAgentAvailable;
+  if (!shouldStream) {
+    if (!silent) showToast(`已秒出翻译（${instantMs}ms），可直接复制`);
     return;
   }
 
-  // Real local Agent CLI translation (Zero API Key!)
-  state.translating = true;
+  // STEP 2 (~4-6s warm, ~1ms cached): Live SSE Streaming refinement from warm persistent `agy`!
   activeController = new AbortController();
-  setLoadingUi(true);
+  setStreamingUi(true, { badgeText: '秒出已就绪 · AI 实时精修中…' });
   if (orb && focusOrb) orb.setMode('thinking');
 
-  // Show immediate offline routing preview (domain/moves/principles) while local Agent thinks
-  const preview = translateOffline(raw, opts);
-  if (preview.ok) {
-    renderRoutingPreview(preview);
-  }
+  const outEl = $('#prompt-output');
+  let receivedFirstDelta = false;
 
-  const result = await translateWithLocalAgent(raw, opts, { signal: activeController.signal });
+  const refined = await streamLocalAgentTranslation(raw, opts, {
+    signal: activeController.signal,
+    onDelta: (partialText) => {
+      if (!receivedFirstDelta) {
+        receivedFirstDelta = true;
+        flashResultBox();
+      }
+      if (outEl) {
+        outEl.textContent = partialText;
+        outEl.scrollTop = outEl.scrollHeight;
+      }
+    },
+  });
 
   activeController = null;
-  state.translating = false;
-  setLoadingUi(false);
   if (orb) {
     orb.setMode('idle');
-    orb.pulse(900);
+    orb.pulse(800);
   }
 
-  if (result.aborted) {
-    if (state.lastResult) renderResult(state.lastResult);
-    showToast('已取消本次翻译');
-    return;
-  }
-
-  if (!result.ok) {
-    showToast(result.error || '翻译失败');
-    return;
-  }
-
-  state.lastResult = result;
-  state.checkedProofs.clear();
-  renderResult(result);
-
-  if (!silent) {
-    if (result.mode === 'local-agent') {
-      const sec = result.elapsedMs ? `（${(result.elapsedMs / 1000).toFixed(1)}s）` : '';
-      showToast(`本机 ${result.agentName} 翻译完成${sec}`);
-    } else {
-      showToast('本机 Agent 繁忙，已自动用内置规则兜底');
+  if (refined.aborted) {
+    setStreamingUi(false, { badgeText: '已保留极速初稿' });
+    if (state.lastResult && outEl) {
+      outEl.textContent = state.lang === 'en' ? state.lastResult.prompts.en : state.lastResult.prompts.zh;
     }
+    showToast('已停止 AI 精修，保留当前可用结果');
+    return;
+  }
+
+  if (refined.mode === 'local-agent') {
+    state.lastResult = refined;
+    const badgeText = refined.cached
+      ? '命中缓存 · 1ms'
+      : `本机 AI 精修完成 · ${(refined.elapsedMs / 1000).toFixed(1)}s`;
+    setStreamingUi(false, { badgeText });
+    renderResult(refined, { speedBadge: badgeText });
+    if (!silent) showToast(refined.cached ? '秒出（命中极速缓存）' : `本机 AI 流式精修完成（${(refined.elapsedMs / 1000).toFixed(1)}s）`);
+  } else {
+    setStreamingUi(false, { badgeText: `极速规则版 · ${instantMs}ms` });
   }
 }
 
-function renderRoutingPreview(result) {
+function renderResult(result, { speedBadge = '' } = {}) {
+  if (!result) return;
   const isEn = state.lang === 'en';
-  const mDomain = $('#metric-domain');
-  const mMode = $('#metric-mode');
-  if (mDomain) {
-    mDomain.textContent = isEn
-      ? `${result.domain.en || 'Engineering'}${result.domain.locked ? ' · Locked' : ' · Auto'}`
-      : `${result.domain.zh}${result.domain.locked ? ' · 锁定' : ' · 识别'}`;
+  const activePrompt = isEn ? result.prompts.en : result.prompts.zh;
+  result.activePrompt = activePrompt;
+
+  const outEl = $('#prompt-output');
+  if (outEl) outEl.textContent = activePrompt;
+
+  const badge = $('#result-speed-badge');
+  if (badge && speedBadge) badge.textContent = speedBadge;
+
+  const metricsEl = $('#details-metrics');
+  if (metricsEl) {
+    const dom = isEn ? result.domain.en : result.domain.zh;
+    metricsEl.textContent = `${dom} · ${result.input.length}→${activePrompt.length} · ${result.metrics.signalText}`;
   }
-  if (mMode) {
-    mMode.textContent = isEn ? 'Local Agent…' : '本机 Agent 思考中…';
+
+  const diagEl = $('#diagnosis-line');
+  if (diagEl) diagEl.textContent = isEn ? result.diagnosis.en : result.diagnosis.zh;
+
+  const banner = $('#engine-banner');
+  if (banner) {
+    if (result.truncated) {
+      banner.hidden = false;
+      banner.textContent = '输入超过 4000 字上限，已按核心前 4000 字截断处理。';
+    } else {
+      banner.hidden = true;
+      banner.textContent = '';
+    }
   }
+
   const capsuleEl = $('#matched-capsules');
   if (capsuleEl) {
     const moveHtml = result.moves
@@ -431,89 +505,6 @@ function renderRoutingPreview(result) {
       .join('');
     capsuleEl.innerHTML = moveHtml + principleHtml;
   }
-}
-
-function renderResult(result) {
-  if (!result) return;
-  const isEn = state.lang === 'en';
-  const activePrompt = isEn ? result.prompts.en : result.prompts.zh;
-  result.activePrompt = activePrompt;
-
-  const mDomain = $('#metric-domain');
-  const mRatio = $('#metric-ratio');
-  const mSignal = $('#metric-signal');
-  const mMode = $('#metric-mode');
-
-  if (mDomain) {
-    if (isEn) {
-      mDomain.textContent = `${result.domain.en || 'Engineering'}${result.domain.locked ? ' · Locked' : ' · Auto'}`;
-    } else {
-      mDomain.textContent = `${result.domain.zh}${result.domain.locked ? ' · 锁定' : ' · 识别'}`;
-    }
-  }
-  if (mRatio) {
-    mRatio.textContent = `${result.input.length} → ${activePrompt.length}`;
-  }
-  if (mSignal) {
-    mSignal.textContent = result.metrics.signalText;
-  }
-  if (mMode) {
-    const secStr = result.elapsedMs ? ` · ${(result.elapsedMs / 1000).toFixed(1)}s` : '';
-    if (isEn) {
-      mMode.textContent =
-        result.mode === 'local-agent'
-          ? `Local ${result.agentId || 'Agent'}${secStr}`
-          : result.mode === 'offline-fallback'
-            ? 'Offline Fallback'
-            : 'Quick Preview';
-    } else {
-      mMode.textContent =
-        result.mode === 'local-agent'
-          ? `本机 ${result.agentId || 'Agent'}${secStr}`
-          : result.mode === 'offline-fallback'
-            ? '规则兜底'
-            : '规则快览';
-    }
-  }
-
-  const diagEl = $('#diagnosis-line');
-  if (diagEl) {
-    diagEl.textContent = isEn ? result.diagnosis.en : result.diagnosis.zh;
-  }
-
-  const banner = $('#engine-banner');
-  if (banner) {
-    if (result.fallbackReason) {
-      banner.hidden = false;
-      banner.textContent = result.fallbackReason;
-    } else if (result.truncated) {
-      banner.hidden = false;
-      banner.textContent = '输入超过 4000 字上限，已按核心前 4000 字边界截断处理。';
-    } else {
-      banner.hidden = true;
-      banner.textContent = '';
-    }
-  }
-
-  renderRoutingPreview(result);
-  if (mMode) {
-    const secStr = result.elapsedMs ? ` · ${(result.elapsedMs / 1000).toFixed(1)}s` : '';
-    if (isEn) {
-      mMode.textContent =
-        result.mode === 'local-agent'
-          ? `Local ${result.agentId || 'Agent'}${secStr}`
-          : result.mode === 'offline-fallback'
-            ? 'Offline Fallback'
-            : 'Quick Preview';
-    } else {
-      mMode.textContent =
-        result.mode === 'local-agent'
-          ? `本机 ${result.agentId || 'Agent'}${secStr}`
-          : result.mode === 'offline-fallback'
-            ? '规则兜底'
-            : '规则快览';
-    }
-  }
 
   const anchorEl = $('#anchor-row');
   if (anchorEl) {
@@ -527,11 +518,6 @@ function renderResult(result) {
           </span>`
       )
       .join('');
-  }
-
-  const outEl = $('#prompt-output');
-  if (outEl) {
-    outEl.textContent = activePrompt;
   }
 
   const proofEl = $('#proof-list');
@@ -557,18 +543,13 @@ function renderResult(result) {
 function renderPrinciplesDrawer() {
   const filterRow = $('#drawer-filter-row');
   if (filterRow) {
-    const chips = [
-      { id: 'all', label: '全部 16 条' },
-      ...MOVES.map((m) => ({ id: m.id, label: m.zh })),
-    ];
+    const chips = [{ id: 'all', label: '全部 16 条' }, ...MOVES.map((m) => ({ id: m.id, label: m.zh }))];
     filterRow.innerHTML = chips
       .map(
         (c) => `
-          <button
-            type="button"
-            class="filter-chip ${state.drawerMoveFilter === c.id ? 'is-active' : ''}"
-            data-move-filter="${c.id}"
-          >${c.label}</button>`
+          <button type="button" class="filter-chip ${state.drawerMoveFilter === c.id ? 'is-active' : ''}" data-move-filter="${c.id}">
+            ${c.label}
+          </button>`
       )
       .join('');
   }
@@ -607,13 +588,11 @@ function renderPrinciplesDrawer() {
 
   if (state.highlightedPrincipleId) {
     const card = listEl.querySelector(`[data-principle-card="${state.highlightedPrincipleId}"]`);
-    if (card) {
-      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 }
 
-/* ---------- Overlay Management ---------- */
+/* ---------- Overlays ---------- */
 function closeAllOverlays() {
   $('#overlay-backdrop')?.classList.remove('is-open');
   $('#principles-drawer')?.classList.remove('is-open');
@@ -660,7 +639,7 @@ function refreshSharePreview() {
 
 function openShareModal() {
   if (!state.lastResult) {
-    showToast('请先生成翻译结果后再导出对比图卡');
+    showToast('先翻译一条内容后再导出图卡');
     return;
   }
   closeAllOverlays();
@@ -672,18 +651,11 @@ function openShareModal() {
   requestAnimationFrame(() => syncGlider($('#share-ratio-seg')));
 }
 
-function escapeHtml(str) {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-/* ---------- Event Wiring & Boot ---------- */
+/* ---------- Events & Boot ---------- */
 function wireEvents() {
   document.addEventListener('pointerdown', spawnRipple);
 
+  // Language switch
   $('#lang-seg')?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-lang]');
     if (!btn) return;
@@ -694,12 +666,12 @@ function wireEvents() {
       b.setAttribute('aria-checked', active ? 'true' : 'false');
     });
     syncGlider($('#lang-seg'));
-    if (state.lastResult) {
-      renderResult(state.lastResult);
-    }
-    if (orb) orb.pulse(500);
+    renderQuickPresets();
+    if (state.lastResult) renderResult(state.lastResult);
+    if (orb) orb.pulse(450);
   });
 
+  // Depth switch
   $('#depth-seg')?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-depth]');
     if (!btn) return;
@@ -710,11 +682,31 @@ function wireEvents() {
       b.setAttribute('aria-checked', active ? 'true' : 'false');
     });
     syncGlider($('#depth-seg'));
-    if ($('#prompt-input')?.value.trim()) {
-      runTranslation({ useLocalAgent: state.localAgentAvailable, focusOrb: true });
-    }
+    if ($('#prompt-input')?.value.trim()) runTranslation({ allowAiStream: true, silent: true });
   });
 
+  // Speed mode switch (秒出+AI精修 / 纯秒出)
+  $('#speed-seg')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-speed]');
+    if (!btn) return;
+    state.speedMode = btn.dataset.speed === 'instant' ? 'instant' : 'hybrid';
+    try { localStorage.setItem(STORAGE_KEYS.SPEED, state.speedMode); } catch { /* ignore */ }
+    $$('[data-speed]', $('#speed-seg')).forEach((b) => {
+      const active = b.dataset.speed === state.speedMode;
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-checked', active ? 'true' : 'false');
+    });
+    syncGlider($('#speed-seg'));
+    const hint = $('#composer-engine-hint');
+    if (hint) {
+      hint.textContent = state.speedMode === 'instant'
+        ? '纯秒出模式 · <5ms 瞬时直出'
+        : '免 Key · 0.01s 秒出初稿 + 本机预热 AI 流式精修';
+    }
+    showToast(state.speedMode === 'instant' ? '已切至「纯秒出」模式（5ms 零等待）' : '已切至「秒出 + 本机 AI 实时精修」');
+  });
+
+  // Domain switch
   $('#domain-bar')?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-domain]');
     if (!btn) return;
@@ -725,11 +717,10 @@ function wireEvents() {
       b.setAttribute('aria-checked', active ? 'true' : 'false');
     });
     syncGlider($('#domain-bar'));
-    if ($('#prompt-input')?.value.trim()) {
-      runTranslation({ useLocalAgent: false, focusOrb: false, silent: true });
-    }
+    if ($('#prompt-input')?.value.trim()) runTranslation({ allowAiStream: false, focusOrb: false, silent: true });
   });
 
+  // Input & Cmd+Enter
   const textarea = $('#prompt-input');
   let typingTimer = 0;
   textarea?.addEventListener('input', () => {
@@ -739,20 +730,18 @@ function wireEvents() {
     if (orb) {
       orb.setMode('typing');
       clearTimeout(typingTimer);
-      typingTimer = setTimeout(() => {
-        if (!state.translating) orb.setMode('idle');
-      }, 900);
+      typingTimer = setTimeout(() => { if (!state.streaming) orb.setMode('idle'); }, 800);
     }
   });
 
   textarea?.addEventListener('keydown', (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       e.preventDefault();
-      runTranslation({ useLocalAgent: true });
+      runTranslation({ allowAiStream: true });
     }
   });
 
-  $('#btn-translate')?.addEventListener('click', () => runTranslation({ useLocalAgent: true }));
+  $('#btn-translate')?.addEventListener('click', () => runTranslation({ allowAiStream: true }));
 
   $('#btn-cancel')?.addEventListener('click', () => {
     if (activeController) {
@@ -766,31 +755,78 @@ function wireEvents() {
       textarea.value = '';
       textarea.focus();
     }
+    state.activePresetHint = '';
+    renderPinnedBar();
     const charEl = $('#char-count');
     if (charEl) charEl.textContent = '0 字';
-    $$('.example-chip').forEach((c) => c.classList.remove('is-active'));
   });
 
+  // Quick Presets Category Filter
+  $('#preset-cat-row')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-preset-cat]');
+    if (!btn) return;
+    state.presetCat = btn.dataset.presetCat;
+    $$('[data-preset-cat]', $('#preset-cat-row')).forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.presetCat === state.presetCat);
+    });
+    renderQuickPresets();
+  });
+
+  // Quick Presets: 0ms Copy OR Apply to Current Input!
+  $('#quick-presets-grid')?.addEventListener('click', (e) => {
+    const copyBtn = e.target.closest('[data-qp-copy]');
+    if (copyBtn) {
+      const preset = QUICK_PRESETS.find((p) => p.id === copyBtn.dataset.qpCopy);
+      if (!preset) return;
+      const text = state.lang === 'en' ? preset.promptEn : preset.promptZh;
+      copyText(text, `已 0ms 复制「${preset.titleZh}」，直接贴给 AI 即可`);
+      // Also preview it in the main top-right box so user sees what they copied!
+      const outEl = $('#prompt-output');
+      if (outEl) outEl.textContent = text;
+      const badge = $('#result-speed-badge');
+      if (badge) badge.textContent = `快捷咒语 · 0ms`;
+      flashResultBox();
+      return;
+    }
+
+    const applyBtn = e.target.closest('[data-qp-apply]');
+    if (applyBtn) {
+      const preset = QUICK_PRESETS.find((p) => p.id === applyBtn.dataset.qpApply);
+      if (!preset) return;
+      const userText = textarea?.value.trim() || '';
+      const presetText = state.lang === 'en' ? preset.promptEn : preset.promptZh;
+
+      if (!userText) {
+        // Empty input: immediately place ready-to-use preset in result box + copy prompt ready
+        const outEl = $('#prompt-output');
+        if (outEl) outEl.textContent = presetText;
+        const badge = $('#result-speed-badge');
+        if (badge) badge.textContent = `已加载「${preset.titleZh}」· 0ms`;
+        flashResultBox();
+        showToast(`已载入「${preset.titleZh}」，点右上角一键复制或输入你的需求再融合`);
+        return;
+      }
+
+      // Fuse user's plain request + chosen @poteto preset!
+      state.activePresetHint = `${preset.titleZh} (${preset.titleEn})`;
+      renderPinnedBar();
+      runTranslation({ allowAiStream: true });
+    }
+  });
+
+  // Pinned bar unpin
   $('#pinned-bar')?.addEventListener('click', (e) => {
+    if (e.target.closest('[data-clear-preset]')) {
+      state.activePresetHint = '';
+      renderPinnedBar();
+      if ($('#prompt-input')?.value.trim()) runTranslation({ allowAiStream: false, silent: true });
+      return;
+    }
     const btn = e.target.closest('[data-unpin]');
     if (!btn) return;
-    const id = btn.dataset.unpin;
-    state.pinnedPrinciples = state.pinnedPrinciples.filter((p) => p !== id);
+    state.pinnedPrinciples = state.pinnedPrinciples.filter((p) => p !== btn.dataset.unpin);
     renderPinnedBar();
-    if ($('#prompt-input')?.value.trim()) runTranslation({ useLocalAgent: false, focusOrb: false, silent: true });
-  });
-
-  // Clicking an example chip fills the text and immediately triggers real Local Agent translation
-  $('#examples-grid')?.addEventListener('click', (e) => {
-    const chip = e.target.closest('[data-example-id]');
-    if (!chip) return;
-    const ex = EXAMPLES.find((item) => item.id === chip.dataset.exampleId);
-    if (!ex) return;
-    $$('.example-chip').forEach((c) => c.classList.toggle('is-active', c === chip));
-    if (textarea) textarea.value = ex.input;
-    state.domain = 'auto';
-    renderDomainBar();
-    runTranslation({ useLocalAgent: true });
+    if ($('#prompt-input')?.value.trim()) runTranslation({ allowAiStream: false, silent: true });
   });
 
   $('#matched-capsules')?.addEventListener('click', (e) => {
@@ -799,51 +835,30 @@ function wireEvents() {
     openPrinciplesDrawer(btn.dataset.openPrinciple);
   });
 
-  $('#btn-copy')?.addEventListener('click', async () => {
-    if (!state.lastResult) return;
-    const text = state.lang === 'en' ? state.lastResult.prompts.en : state.lastResult.prompts.zh;
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast('已复制精炼提示词到剪贴板');
-    } catch {
-      const helper = document.createElement('textarea');
-      helper.value = text;
-      document.body.appendChild(helper);
-      helper.select();
-      document.execCommand('copy');
-      helper.remove();
-      showToast('已复制精炼提示词');
-    }
+  $('#btn-copy')?.addEventListener('click', () => {
+    const text = $('#prompt-output')?.textContent?.trim();
+    if (!text) return;
+    copyText(text, '已复制翻译结果，直接粘贴给 AI 即可');
   });
 
-  $('#btn-copy-proof')?.addEventListener('click', async () => {
+  $('#btn-copy-proof')?.addEventListener('click', () => {
     if (!state.lastResult) return;
     const list = state.lang === 'en' ? state.lastResult.verification.en : state.lastResult.verification.zh;
     const text = list.map((i) => `- [ ] [${i.lie}] ${i.check}`).join('\n');
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast('已复制实证验收清单');
-    } catch {
-      showToast('剪贴板受限，请手动选择复制');
-    }
+    copyText(text, '已复制实证验收清单');
   });
 
   $('#proof-list')?.addEventListener('click', (e) => {
     const item = e.target.closest('[data-proof-idx]');
     if (!item) return;
     const idx = Number(item.dataset.proofIdx);
-    if (state.checkedProofs.has(idx)) {
-      state.checkedProofs.delete(idx);
-    } else {
-      state.checkedProofs.add(idx);
-    }
+    if (state.checkedProofs.has(idx)) state.checkedProofs.delete(idx);
+    else state.checkedProofs.add(idx);
     if (state.lastResult) renderResult(state.lastResult);
   });
 
   $('#btn-principles')?.addEventListener('click', () => openPrinciplesDrawer(null));
-  $('#btn-theme')?.addEventListener('click', () => {
-    applyTheme(state.theme === 'dark' ? 'light' : 'dark');
-  });
+  $('#btn-theme')?.addEventListener('click', () => applyTheme(state.theme === 'dark' ? 'light' : 'dark'));
 
   $('#btn-share')?.addEventListener('click', () => openShareModal());
   $('#share-ratio-seg')?.addEventListener('click', (e) => {
@@ -886,7 +901,7 @@ function wireEvents() {
       state.pinnedPrinciples = state.pinnedPrinciples.filter((x) => x !== id);
       showToast('已取消注入该原则');
     } else if (state.pinnedPrinciples.length >= 3) {
-      showToast('最多同时手动注入 3 条原则（保持 /no-prose 高密度）');
+      showToast('最多同时注入 3 条原则（保持 /no-prose 高密度）');
       return;
     } else {
       state.pinnedPrinciples = [...state.pinnedPrinciples, id];
@@ -894,46 +909,41 @@ function wireEvents() {
     }
     renderPinnedBar();
     renderPrinciplesDrawer();
-    if ($('#prompt-input')?.value.trim()) runTranslation({ useLocalAgent: false, focusOrb: false, silent: true });
+    if ($('#prompt-input')?.value.trim()) runTranslation({ allowAiStream: false, silent: true });
   });
 
   $('#overlay-backdrop')?.addEventListener('click', closeAllOverlays);
   $$('[data-close-overlay]').forEach((btn) => btn.addEventListener('click', closeAllOverlays));
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeAllOverlays();
-  });
-
-  window.addEventListener('resize', () => {
-    requestAnimationFrame(syncAllGliders);
-  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAllOverlays(); });
+  window.addEventListener('resize', () => requestAnimationFrame(syncAllGliders));
 }
 
 async function boot() {
-  const savedTheme = (() => {
-    try {
-      return localStorage.getItem(STORAGE_KEYS.THEME);
-    } catch {
-      return null;
-    }
-  })();
+  const savedTheme = (() => { try { return localStorage.getItem(STORAGE_KEYS.THEME); } catch { return null; } })();
+  const savedSpeed = (() => { try { return localStorage.getItem(STORAGE_KEYS.SPEED); } catch { return null; } })();
+  if (savedSpeed === 'instant' || savedSpeed === 'hybrid') {
+    state.speedMode = savedSpeed;
+    $$('[data-speed]', $('#speed-seg')).forEach((b) => {
+      const active = b.dataset.speed === state.speedMode;
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-checked', active ? 'true' : 'false');
+    });
+  }
 
   orb = createPotetoOrb($('#poteto-orb'));
   applyTheme(savedTheme === 'dark' ? 'dark' : 'light', false);
   renderDomainBar();
-  renderExamples();
+  renderQuickPresets();
   renderPinnedBar();
   wireEvents();
   bindCardSheen();
-  bindPointerPull('.capsule-btn, .ui-btn-primary', 2.8);
+  bindPointerPull('.capsule-btn, .ui-btn-primary', 2.6);
 
-  // Pre-load first hero example with instant preview so initial render is immediate
-  const first = EXAMPLES[0];
+  // Instant first-screen demo so user sees Input -> Result side-by-side immediately on open
   const textarea = $('#prompt-input');
-  if (textarea && first) {
-    textarea.value = first.input;
-    const firstChip = $(`[data-example-id="${first.id}"]`);
-    if (firstChip) firstChip.classList.add('is-active');
-    runTranslation({ useLocalAgent: false, focusOrb: false, silent: true });
+  if (textarea) {
+    textarea.value = '帮我把这个工作台页面改得高级一点、丝滑一点，看起来别像 AI 写的廉价模板';
+    runTranslation({ allowAiStream: false, focusOrb: false, silent: true });
   }
 
   requestAnimationFrame(syncAllGliders);

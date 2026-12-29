@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /**
- * Poteto Prompt Translator — Zero-Dependency Local Server + Local Agent CLI Bridge
- * - Automatically connects to your authenticated local Agent CLI (agy / codex / claude)
+ * Poteto Prompt Translator — Zero-Dependency Local Server + Warm Persistent Agent Bridge
+ * - Pre-warms a persistent `agy --model gemini-helium-low --input-format stream-json --output-format stream-json`
+ *   worker in an empty temp dir with all tools denied (zero cold boot, zero tool overhead, ~5s live SSE streaming!)
+ * - In-memory LRU cache makes repeated translations return in < 2ms
  * - ZERO API Key configuration needed!
  * Usage: node server.mjs [--port 5392] [--host 127.0.0.1]
  */
@@ -11,11 +13,16 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile, spawnSync } from 'node:child_process';
+import readline from 'node:readline';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const FAST_AGY_MODEL = process.env.POTETO_AGY_MODEL || 'gemini-helium-low';
+const MAX_WARM_TURNS = 12;
+const CACHE_LIMIT = 80;
 
 const MIME_TYPES = Object.freeze({
   '.html': 'text/html; charset=utf-8',
@@ -51,7 +58,7 @@ export function detectLocalAgents() {
     if (fsSync.existsSync(localAgy)) agyBin = localAgy;
   }
   if (agyBin) {
-    list.push({ id: 'agy', name: 'Antigravity (agy)', bin: agyBin });
+    list.push({ id: 'agy', name: `Antigravity (${FAST_AGY_MODEL})`, bin: agyBin });
   }
 
   let claudeBin = commandExists('claude');
@@ -71,125 +78,224 @@ export function detectLocalAgents() {
   return list;
 }
 
-function extractJsonObject(text) {
-  if (!text || typeof text !== 'string') return null;
-  const trimmed = text.trim();
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : trimmed;
-  try {
-    return JSON.parse(candidate);
-  } catch {
-    const start = candidate.indexOf('{');
-    const end = candidate.lastIndexOf('}');
-    if (start !== -1 && end > start) {
-      try {
-        return JSON.parse(candidate.slice(start, end + 1));
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  }
-}
-
-function buildAgentPrompt(payload) {
-  const input = String(payload.input || '').trim().slice(0, 4000);
-  const domain = String(payload.domain || '自动识别');
+function buildStreamPrompt(payload) {
+  const input = String(payload.input || '').trim().slice(0, 3000);
+  const lang = payload.lang === 'en' ? 'en' : 'zh';
   const depth = payload.depth === 'deep' ? 'deep' : 'concise';
-  const moves = Array.isArray(payload.routedMoves) ? payload.routedMoves.join(' / ') : '';
-  const principles = Array.isArray(payload.routedPrinciples) ? payload.routedPrinciples.join('; ') : '';
+  const domain = String(payload.domain || '');
+  const moves = Array.isArray(payload.routedMoves) ? payload.routedMoves.join('、') : '';
+  const principles = Array.isArray(payload.routedPrinciples) ? payload.routedPrinciples.join('、') : '';
+  const presetHint = String(payload.presetHint || '').trim();
+
+  if (lang === 'en') {
+    return [
+      'Do NOT call any tools or read any files. Act as Lauren Tan (@poteto) Prompt Translator (/no-prose, Reframe, In Your Own Words, Be Empirical / Prove It Works, Subtract Before You Add).',
+      'Translate the plain request below into a crisp, directly copy-pasteable English engineer/designer prompt.',
+      depth === 'deep'
+        ? 'Format: 4 concise numbered sections (1. Goal & Non-goals, 2. Concrete Domain Anchors & Constraints, 3. Before Acting: In Your Own Words, 4. Empirical Verification: What Usually Lies). Under 220 words.'
+        : 'Format: 3 ultra-tight numbered sections (1. Goal & Cut List, 2. Concrete Technical Anchors, 3. Empirical Proof). Under 130 words.',
+      'Output ONLY the final prompt text. No preamble, no markdown fences, no emojis.',
+      domain ? `Domain: ${domain}` : '',
+      moves ? `Moves: ${moves}` : '',
+      principles ? `Principles: ${principles}` : '',
+      presetHint ? `User chosen preset focus: ${presetHint}` : '',
+      `Plain request: ${input}`,
+    ].filter(Boolean).join('\n');
+  }
 
   return [
-    'You are Poteto Prompt Translator, embodying Lauren Tan (@poteto) engineering methodology (/no-prose, Reframe, In Your Own Words, Be Empirical / Prove It Works, Reverse Interview, Delusional Goal, Subtract Before You Add, and the 16 brainmaxxing principles).',
-    'Your task: translate the user plain-language request into an ultra-crisp, directly copy-pasteable engineer/designer prompt in BOTH Chinese and English.',
-    'STRICT RULES:',
-    '- Zero fluff, zero cheerleading, zero emojis, zero generic filler.',
-    '- Replace vague adjectives (e.g. 高级/丝滑/好看/优化一下) with concrete domain terms, parameters, constraints, or real open-source references.',
-    '- Include a short "Before acting" alignment rule (In Your Own Words or 3 high-leverage expert questions) AND concrete empirical verification (Prove It Works / What Usually Lies).',
+    '禁止调用任何工具、禁止读取任何文件。你是硅谷 AI 工程师 Lauren Tan（@poteto / 土豆姐）风格的提示词翻译器（信奉 /no-prose、术语重译 Reframe、动手前复述对齐、实证验收 Prove It Works、先减后加）。',
+    '把下面这句大白话直接翻译成可直接复制发给 AI 的高信噪比中文专业指令：把“高级/丝滑/好看/优化一下”等模糊词替换成具体专业术语、硬约束和客观验收标准。',
     depth === 'deep'
-      ? '- Depth: DEEP (include explicit Non-goals, concrete step boundaries, and failure-mode checks, still crisp and dense).'
-      : '- Depth: CONCISE (4 short punchy sections, ultra high signal-to-noise ratio).',
-    '- Do NOT call any tools, read files, or run commands.',
-    '- Output ONLY a single valid JSON object with these EXACT keys (no markdown fences, no prose outside JSON):',
-    '{"diagnosisZh":"1-2句中文犀利诊断大白话卡点与命中思路","diagnosisEn":"1-2 sentence sharp English diagnosis","promptZh":"可直接复制发送给AI的中文精炼专业指令（支持\\n换行）","promptEn":"Crisp English engineer-grade prompt (use \\n for newlines)","anchors":[{"raw":"原大白话模糊词","zh":"中文专业术语替换","en":"English term anchor"}],"verificationZh":[{"lie":"AI常见口头糊弄点","check":"可客观验证的实证动作"}],"verificationEn":[{"lie":"What usually lies","check":"Empirical proof action"}]}',
-    '',
-    `Domain hint: ${domain}`,
-    moves ? `Suggested @poteto moves: ${moves}` : '',
-    principles ? `Suggested @poteto principles: ${principles}` : '',
-    `User plain request: ${input}`,
+      ? '结构：用 4 小段清晰编号输出（1. 目标与减法边界 2. 专业术语与硬规格 3. 动手前复述对齐 4. 实证验收标准），控制在 260 字以内。'
+      : '结构：用 3 小段极简编号输出（1. 目标与减法 2. 专业锚点与约束 3. 实证验收），控制在 160 字以内。',
+    '严格只输出最终可直接复制的提示词正文，不要开场白、不要解释、不要代码块、不要 Emoji。',
+    domain ? `领域参考：${domain}` : '',
+    moves ? `建议招式：${moves}` : '',
+    principles ? `参考原则：${principles}` : '',
+    presetHint ? `用户指定套用招式：${presetHint}` : '',
+    `大白话原句：${input}`,
   ].filter(Boolean).join('\n');
 }
 
-function runLocalAgent(agent, prompt, { timeoutMs = 45000, signal } = {}) {
-  return new Promise((resolve, reject) => {
-    const tmpDir = os.tmpdir();
-    const outFile = path.join(tmpDir, `poteto_tr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}.txt`);
-    let args;
-    let stdinPayload = '';
+/**
+ * Warm Persistent `agy` Stream-JSON Worker
+ * Pays the ~3.7s CLI startup cost ONCE at server boot instead of on every click!
+ */
+class WarmAgyWorker {
+  constructor(bin) {
+    this.bin = bin;
+    this.proc = null;
+    this.rl = null;
+    this.cwd = null;
+    this.ready = false;
+    this.readyPromise = null;
+    this.turns = 0;
+    this.activeTurn = null;
+    this.queue = Promise.resolve();
+  }
 
-    if (agent.id === 'agy') {
-      args = [
-        '--output-format', 'text',
-        '--effort', 'low',
+  ensureStarted() {
+    if (this.proc && !this.proc.killed && this.readyPromise) {
+      return this.readyPromise;
+    }
+    this.stop();
+    this.cwd = fsSync.mkdtempSync(path.join(os.tmpdir(), 'poteto-agy-warm-'));
+    this.turns = 0;
+    this.ready = false;
+
+    const proc = spawn(
+      this.bin,
+      [
+        '--model', FAST_AGY_MODEL,
+        '--input-format', 'stream-json',
+        '--output-format', 'stream-json',
         '--disable-slash-commands',
         '--sandbox',
-        '--settings', JSON.stringify({
-          permissions: {
-            deny: ['command(*)', 'write_file(*)', 'read_url(*)', 'execute_url(*)', 'download_url(*)', 'mcp(*)'],
-          },
-        }),
-        '-p', prompt,
-      ];
-    } else if (agent.id === 'claude') {
-      args = ['-p', '--output-format', 'text', '--tools', '', '--no-session-persistence'];
-      stdinPayload = `${prompt}\n`;
-    } else {
-      args = [
-        'exec',
-        '--skip-git-repo-check',
-        '--ephemeral',
-        '-s', 'read-only',
-        '-c', 'model_reasoning_effort="low"',
-        '-c', 'mcp_servers={}',
-        '-o', outFile,
-        '-',
-      ];
-      stdinPayload = `${prompt}\n`;
-    }
-
-    const child = execFile(
-      agent.bin,
-      args,
-      { cwd: tmpDir, timeout: timeoutMs, signal, killSignal: 'SIGKILL', maxBuffer: 2 * 1024 * 1024 },
-      (err, stdout, stderr) => {
-        let raw = '';
-        if (agent.id === 'codex' && fsSync.existsSync(outFile)) {
-          try { raw = fsSync.readFileSync(outFile, 'utf-8').trim(); } catch { /* ignore */ }
-          try { fsSync.unlinkSync(outFile); } catch { /* ignore */ }
-        }
-        if (!raw) raw = String(stdout || '').trim();
-
-        if (err && !raw) {
-          if (err.name === 'AbortError') return reject(new Error('已取消本次翻译'));
-          const detail = String(stderr || err.message || '').trim().slice(0, 180);
-          return reject(new Error(err.killed ? `本机 ${agent.name} 响应超时` : `本机 ${agent.name} 执行失败: ${detail}`));
-        }
-        if (/You[’']ve hit your usage limit|usage limit/i.test(raw)) {
-          return reject(new Error(`${agent.name} 当前额度已达上限`));
-        }
-        const parsed = extractJsonObject(raw);
-        if (!parsed || (!parsed.promptZh && !parsed.promptEn)) {
-          return reject(new Error(`${agent.name} 返回格式解析失败`));
-        }
-        resolve(parsed);
-      }
+        '--settings', JSON.stringify({ permissions: { deny: ['*'] } }),
+      ],
+      { cwd: this.cwd, stdio: ['pipe', 'pipe', 'pipe'] }
     );
+    this.proc = proc;
 
-    if (child.stdin) {
-      child.stdin.on('error', () => {});
-      child.stdin.end(stdinPayload);
+    let resolveInit;
+    let rejectInit;
+    this.readyPromise = new Promise((res, rej) => {
+      resolveInit = res;
+      rejectInit = rej;
+    });
+
+    const initTimer = setTimeout(() => {
+      if (!this.ready) rejectInit(new Error('本机 agy 预热超时'));
+    }, 15000);
+
+    this.rl = readline.createInterface({ input: proc.stdout });
+    this.rl.on('line', (line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      let ev;
+      try { ev = JSON.parse(trimmed); } catch { return; }
+
+      if (ev.event === 'init' && !this.ready) {
+        this.ready = true;
+        clearTimeout(initTimer);
+        resolveInit(true);
+        return;
+      }
+
+      const turn = this.activeTurn;
+      if (!turn) return;
+
+      const su = ev.step_update;
+      if (su?.step_type === 'agent_response' && typeof su.text_delta === 'string' && su.text_delta) {
+        turn.text += su.text_delta;
+        turn.onDelta?.(su.text_delta, turn.text);
+      }
+
+      if (ev.event === 'result') {
+        const res = ev.result || {};
+        this.activeTurn = null;
+        clearTimeout(turn.timer);
+        if (res.status === 'ERROR') {
+          turn.reject(new Error(res.error || '本机 Agent 执行异常'));
+        } else {
+          const final = (turn.text || res.response || '').trim();
+          turn.resolve(final);
+        }
+        this.turns += 1;
+        if (this.turns >= MAX_WARM_TURNS) {
+          setTimeout(() => {
+            if (!this.activeTurn) {
+              this.stop();
+              this.ensureStarted().catch(() => {});
+            }
+          }, 50);
+        }
+      }
+    });
+
+    proc.on('exit', () => {
+      clearTimeout(initTimer);
+      if (!this.ready) rejectInit(new Error('本机 agy 进程意外退出'));
+      if (this.activeTurn) {
+        const t = this.activeTurn;
+        this.activeTurn = null;
+        clearTimeout(t.timer);
+        t.reject(new Error('本机 agy 连接中断'));
+      }
+      this.proc = null;
+      this.ready = false;
+      this.readyPromise = null;
+    });
+
+    proc.stdin.on('error', () => {});
+    return this.readyPromise;
+  }
+
+  runTurn(prompt, { onDelta, timeoutMs = 28000, signal } = {}) {
+    const job = this.queue.then(async () => {
+      if (signal?.aborted) throw new Error('已取消本次翻译');
+      await this.ensureStarted();
+      if (signal?.aborted) throw new Error('已取消本次翻译');
+
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          if (this.activeTurn?.reject === reject) {
+            this.activeTurn = null;
+            this.stop();
+            reject(new Error('本机 Agent 响应超时'));
+          }
+        }, timeoutMs);
+
+        const onAbort = () => {
+          if (this.activeTurn?.reject === reject) {
+            this.activeTurn = null;
+            clearTimeout(timer);
+            // Restart clean worker in background so next request stays fast
+            this.stop();
+            this.ensureStarted().catch(() => {});
+            reject(Object.assign(new Error('已取消本次翻译'), { name: 'AbortError' }));
+          }
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+
+        this.activeTurn = {
+          text: '',
+          onDelta,
+          timer,
+          resolve: (val) => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve(val);
+          },
+          reject: (err) => {
+            signal?.removeEventListener('abort', onAbort);
+            reject(err);
+          },
+        };
+
+        const msg = JSON.stringify({ event: 'user', message: { role: 'user', content: prompt } });
+        this.proc.stdin.write(`${msg}\n`);
+      });
+    });
+
+    this.queue = job.catch(() => {});
+    return job;
+  }
+
+  stop() {
+    try { this.rl?.close(); } catch { /* ignore */ }
+    this.rl = null;
+    if (this.proc && !this.proc.killed) {
+      try { this.proc.kill('SIGKILL'); } catch { /* ignore */ }
     }
-  });
+    this.proc = null;
+    this.ready = false;
+    this.readyPromise = null;
+    if (this.cwd) {
+      try { fsSync.rmSync(this.cwd, { recursive: true, force: true }); } catch { /* ignore */ }
+      this.cwd = null;
+    }
+  }
 }
 
 function readJsonBody(req, maxBytes = 32768) {
@@ -226,10 +332,52 @@ function sendJson(res, status, obj) {
   res.end(buf);
 }
 
-export function createStaticServer(rootDir = __dirname, { agentRunner = runLocalAgent, agentDetector = detectLocalAgents } = {}) {
-  const resolvedRoot = path.resolve(rootDir);
+function sendSse(res, event, data) {
+  if (res.writableEnded) return;
+  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
 
-  return http.createServer(async (req, res) => {
+export function createStaticServer(
+  rootDir = __dirname,
+  { agentRunner = null, agentDetector = detectLocalAgents, warmStart = false } = {}
+) {
+  const resolvedRoot = path.resolve(rootDir);
+  const cache = new Map();
+  let warmWorker = null;
+
+  const getWarmWorker = () => {
+    const agents = agentDetector();
+    const agy = agents.find((a) => a.id === 'agy');
+    if (!agy) return null;
+    if (!warmWorker) warmWorker = new WarmAgyWorker(agy.bin);
+    return warmWorker;
+  };
+
+  if (warmStart && !agentRunner) {
+    const w = getWarmWorker();
+    w?.ensureStarted().catch(() => {});
+  }
+
+  const cacheKeyFor = (payload) =>
+    JSON.stringify([
+      String(payload.input || '').trim(),
+      payload.lang === 'en' ? 'en' : 'zh',
+      payload.depth === 'deep' ? 'deep' : 'concise',
+      String(payload.domain || ''),
+      String(payload.presetHint || ''),
+      Array.isArray(payload.pinnedPrinciples) ? payload.pinnedPrinciples.join(',') : '',
+    ]);
+
+  const setCache = (k, v) => {
+    if (cache.has(k)) cache.delete(k);
+    cache.set(k, v);
+    if (cache.size > CACHE_LIMIT) {
+      const firstKey = cache.keys().next().value;
+      cache.delete(firstKey);
+    }
+  };
+
+  const server = http.createServer(async (req, res) => {
     try {
       const method = req.method || 'GET';
       const rawUrl = req.url || '/';
@@ -240,24 +388,108 @@ export function createStaticServer(rootDir = __dirname, { agentRunner = runLocal
         return;
       }
 
-      // API 1: Local Agent Health & Capability Probe
+      // API 1: Local Agent Status (including warm status)
       if (pathname === '/api/agent-status' && method === 'GET') {
         const agents = agentDetector();
         sendJson(res, 200, {
           ok: true,
           available: agents.length > 0,
+          warmed: Boolean(warmWorker?.ready),
+          model: FAST_AGY_MODEL,
           activeAgent: agents[0] ? { id: agents[0].id, name: agents[0].name } : null,
           agents: agents.map(({ id, name }) => ({ id, name })),
         });
         return;
       }
 
-      // API 2: Local Agent Real Translation (Zero API Key!)
+      // API 2: Live SSE Streaming Translation via Warm Persistent Local Agent
+      if (pathname === '/api/translate-stream' && method === 'POST') {
+        let payload;
+        try { payload = await readJsonBody(req); } catch (err) {
+          sendJson(res, 400, { ok: false, error: err.message });
+          return;
+        }
+        const input = String(payload?.input || '').trim();
+        if (!input) {
+          sendJson(res, 400, { ok: false, error: '请输入需要翻译的大白话' });
+          return;
+        }
+
+        const agents = agentDetector();
+        if (!agents.length) {
+          sendJson(res, 503, { ok: false, error: '未检测到本机 Agent CLI' });
+          return;
+        }
+
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-store',
+          Connection: 'keep-alive',
+        });
+
+        const key = cacheKeyFor(payload);
+        if (cache.has(key)) {
+          const cachedText = cache.get(key);
+          sendSse(res, 'delta', { text: cachedText });
+          sendSse(res, 'done', {
+            prompt: cachedText,
+            elapsedMs: 1,
+            cached: true,
+            agent: { id: agents[0].id, name: agents[0].name },
+          });
+          res.end();
+          return;
+        }
+
+        const controller = new AbortController();
+        res.on('close', () => {
+          if (!res.writableEnded) controller.abort();
+        });
+
+        const startedAt = Date.now();
+        const prompt = buildStreamPrompt(payload);
+
+        try {
+          let finalPrompt = '';
+          if (agentRunner) {
+            const out = await agentRunner(agents[0], prompt, { signal: controller.signal });
+            finalPrompt = typeof out === 'string'
+              ? out
+              : String(payload.lang === 'en' ? (out.promptEn || out.promptZh) : (out.promptZh || out.promptEn));
+            sendSse(res, 'delta', { text: finalPrompt });
+          } else {
+            const worker = getWarmWorker();
+            if (!worker) throw new Error('未检测到本机 agy CLI');
+            finalPrompt = await worker.runTurn(prompt, {
+              signal: controller.signal,
+              onDelta: (delta) => sendSse(res, 'delta', { text: delta }),
+            });
+          }
+
+          const cleaned = finalPrompt.trim().replace(/^```[a-z]*\s*/i, '').replace(/```$/i, '').trim();
+          if (!cleaned) throw new Error('本机 Agent 返回为空');
+          setCache(key, cleaned);
+
+          sendSse(res, 'done', {
+            prompt: cleaned,
+            elapsedMs: Date.now() - startedAt,
+            cached: false,
+            agent: { id: agents[0].id, name: agents[0].name },
+          });
+        } catch (err) {
+          if (!controller.signal.aborted) {
+            sendSse(res, 'error', { error: err?.message || '本机 Agent 翻译失败' });
+          }
+        } finally {
+          if (!res.writableEnded) res.end();
+        }
+        return;
+      }
+
+      // API 3: Non-streaming JSON endpoint (compatible with unit tests & CLI callers)
       if (pathname === '/api/translate' && method === 'POST') {
         let payload;
-        try {
-          payload = await readJsonBody(req);
-        } catch (err) {
+        try { payload = await readJsonBody(req); } catch (err) {
           sendJson(res, 400, { ok: false, error: err.message });
           return;
         }
@@ -266,42 +498,32 @@ export function createStaticServer(rootDir = __dirname, { agentRunner = runLocal
           sendJson(res, 400, { ok: false, error: '请输入需要翻译的大白话内容' });
           return;
         }
-
         const agents = agentDetector();
         if (!agents.length) {
-          sendJson(res, 503, { ok: false, error: '未检测到本机已安装的 Agent CLI（agy / claude / codex）' });
+          sendJson(res, 503, { ok: false, error: '未检测到本机已安装的 Agent CLI' });
           return;
         }
 
-        const controller = new AbortController();
-        const onClose = () => {
-          if (!res.writableEnded) controller.abort();
-        };
-        res.on('close', onClose);
-
-        const prompt = buildAgentPrompt(payload);
-        const errors = [];
-        for (const agent of agents) {
-          const startedAt = Date.now();
-          try {
-            const data = await agentRunner(agent, prompt, { timeoutMs: 45000, signal: controller.signal });
-            res.off('close', onClose);
-            if (res.writableEnded) return;
-            sendJson(res, 200, {
-              ok: true,
-              agent: { id: agent.id, name: agent.name },
-              elapsedMs: Date.now() - startedAt,
-              data,
-            });
-            return;
-          } catch (err) {
-            if (controller.signal.aborted) return;
-            errors.push(`${agent.name}: ${err.message}`);
+        const startedAt = Date.now();
+        const prompt = buildStreamPrompt(payload);
+        try {
+          let data;
+          if (agentRunner) {
+            data = await agentRunner(agents[0], prompt, {});
+          } else {
+            const worker = getWarmWorker();
+            const text = await worker.runTurn(prompt, {});
+            const cleaned = text.trim();
+            data = payload.lang === 'en' ? { promptEn: cleaned } : { promptZh: cleaned };
           }
-        }
-        res.off('close', onClose);
-        if (!res.writableEnded) {
-          sendJson(res, 502, { ok: false, error: errors.join('；') || '本机 Agent 暂不可用' });
+          sendJson(res, 200, {
+            ok: true,
+            agent: { id: agents[0].id, name: agents[0].name },
+            elapsedMs: Date.now() - startedAt,
+            data,
+          });
+        } catch (err) {
+          sendJson(res, 502, { ok: false, error: err?.message || '本机 Agent 暂不可用' });
         }
         return;
       }
@@ -315,7 +537,6 @@ export function createStaticServer(rootDir = __dirname, { agentRunner = runLocal
       const relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
       const filePath = path.resolve(resolvedRoot, relPath);
 
-      // Strict path-traversal boundary check
       if (filePath !== resolvedRoot && !filePath.startsWith(resolvedRoot + path.sep)) {
         res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Forbidden');
@@ -339,11 +560,8 @@ export function createStaticServer(rootDir = __dirname, { agentRunner = runLocal
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
       });
-      if (method === 'HEAD') {
-        res.end();
-      } else {
-        res.end(body);
-      }
+      if (method === 'HEAD') res.end();
+      else res.end(body);
     } catch {
       if (!res.writableEnded) {
         res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -351,6 +569,12 @@ export function createStaticServer(rootDir = __dirname, { agentRunner = runLocal
       }
     }
   });
+
+  server.on('close', () => {
+    warmWorker?.stop();
+  });
+
+  return server;
 }
 
 function parseCliArgs(argv) {
@@ -360,15 +584,11 @@ function parseCliArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--port' && argv[i + 1]) {
       const parsed = Number(argv[i + 1]);
-      if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) {
-        port = parsed;
-      }
+      if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) port = parsed;
       i++;
     } else if (argv[i].startsWith('--port=')) {
       const parsed = Number(argv[i].slice('--port='.length));
-      if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) {
-        port = parsed;
-      }
+      if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) port = parsed;
     } else if (argv[i] === '--host' && argv[i + 1]) {
       host = argv[i + 1];
       i++;
@@ -383,10 +603,10 @@ const isDirectRun =
 if (isDirectRun) {
   const { port, host } = parseCliArgs(process.argv.slice(2));
   const agents = detectLocalAgents();
-  const server = createStaticServer(__dirname);
+  const server = createStaticServer(__dirname, { warmStart: true });
   server.listen(port, host, () => {
     console.log(
-      `Poteto Prompt Translator running at http://${host}:${port}/ (Local Agent: ${agents[0]?.name || 'offline-only'})`
+      `Poteto Prompt Translator running at http://${host}:${port}/ (Warm Agent: ${agents[0]?.name || 'offline-only'})`
     );
   });
 }
