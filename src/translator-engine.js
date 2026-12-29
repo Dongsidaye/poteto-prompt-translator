@@ -307,21 +307,20 @@ function buildPromptZh({ clean, domain, moves, principles, anchors, proofList, d
     .join('\n');
 
   const firstGate = isInterviewFirst
-    ? '1. 反向采访（先不写全案）：从专家视角只问我 3 个最高杠杆的取舍问题，并列出本期默认砍掉的 3 项 Non-goals；等我回复后再收敛落地。'
-    : '1. 复述对齐：动手前先用 ≤3 条要点，用你自己的话复述目标、隐含前提与不改范围（Non-goals）；若有高风险歧义先确认，其余可逆细节按最佳实践直接推进。';
+    ? '先别给大而全方案：每次只问我 1 个最影响结果的高杠杆问题（附推荐默认值），等我回答后再收敛方案并列出本期不做的 Non-goals。'
+    : '先别改任何代码：先用你自己的话复述你认为我的目标是什么、我要解决什么问题（Restate in your own words），标出隐含前提与歧义，我确认后再动手。';
 
   const coreLines = [
-    `[/no-prose · ${domain.zh}]`,
-    `目标：${clean}`,
+    `目标（/no-prose · ${domain.zh}）：${clean}`,
     '',
-    '专业术语锚点（替换模糊词）：',
+    '用专业术语替换模糊词（/reframe）：',
     anchorLines,
     '',
-    '执行约束（@poteto 工程原则）：',
-    firstGate,
+    '真实约束（@poteto 落位，不写死具体实现路径，产品偏好留给我拍板）：',
+    `- ${firstGate}`,
     principleLines,
     '',
-    '实证验收（Prove It Works，禁止口头宣称已完成）：',
+    '完成判定 & 实证证据（Prove It Works · Be empirical，禁拿构建日志或口头完成交差）：',
     proofLines,
   ];
 
@@ -329,15 +328,15 @@ function buildPromptZh({ clean, domain, moves, principles, anchors, proofList, d
     coreLines.push(
       '',
       '结构化输出要求：',
-      '- 先给「先删什么（Subtract）」再给「最小新增（Add）」。',
-      '- 如有 2 条以上实现路径，用 3 行对比表说明取舍后直接落地最优解。'
+      '- 先列「先删掉什么（Subtract Before You Add）」，再做最小改动。',
+      '- 存在 2 种以上解法时，直接做可运行原型并排截图/跑数据对比，让我从跑起来的东西里选。'
     );
   }
 
   return coreLines.join('\n');
 }
 
-/** Build crisp /no-prose English prompt */
+/** Build crisp /no-prose English prompt aligned with pstack 02-poteto-mode.md */
 function buildPromptEn({ clean, domain, moves, principles, anchors, proofList, depth }) {
   const isInterviewFirst = moves[0]?.id === 'interview';
   const anchorLines = anchors.map((a) => `- "${a.raw}" -> ${a.en}`).join('\n');
@@ -350,21 +349,20 @@ function buildPromptEn({ clean, domain, moves, principles, anchors, proofList, d
     .join('\n');
 
   const firstGate = isInterviewFirst
-    ? '1. Reverse Interview (do not dump a full spec yet): Ask exactly 3 high-leverage expert tradeoff questions and propose 3 explicit V1 non-goals. Wait for my answers before converging.'
-    : '1. In Your Own Words: Before changing anything, restate the goal, hidden assumptions, and explicit non-goals in <=3 bullets. Pause only on irreversible ambiguity; execute reversible defaults cleanly.';
+    ? 'Interview me one high-leverage question at a time (with recommended defaults), wait for my answers, and list explicit V1 non-goals before proposing a plan.'
+    : "Restate in your own words what you think my goals are and what problem I'm trying to solve. Don't change any code yet.";
 
   const coreLines = [
-    `[/no-prose · ${domain.en}]`,
-    `Task: ${clean}`,
+    `Goal (/no-prose · ${domain.en}): ${clean}`,
     '',
-    'Concrete Term Anchors:',
+    'Reframe vague words with concrete terms:',
     anchorLines,
     '',
-    'Hard Constraints (@poteto Principles):',
-    firstGate,
+    'Real constraints (leave "the how" open; leave product/taste choices to me):',
+    `- ${firstGate}`,
     principleLines,
     '',
-    'Empirical Proof (Prove It Works — no verbal "done"):',
+    'Done check & empirical proof (Prove It Works — real output, not build logs):',
     proofLines,
   ];
 
@@ -372,8 +370,8 @@ function buildPromptEn({ clean, domain, moves, principles, anchors, proofList, d
     coreLines.push(
       '',
       'Output Contract:',
-      '- Explicitly list what to subtract/remove before adding anything new.',
-      '- If multiple architectures exist, compare 2 options in 3 tight lines before executing the winner.'
+      '- State what to subtract/delete before adding anything new.',
+      '- Where multiple designs exist, prototype 2–3 competing options behind a switcher and show screenshots/numbers so I can pick from things that run.'
     );
   }
 

@@ -274,12 +274,13 @@ function renderQuickPresets() {
         <article class="qp-card" data-qp-id="${p.id}">
           <div class="qp-top">
             <span class="qp-title">${escapeHtml(isEn ? p.titleEn : p.titleZh)}</span>
-            <span class="qp-badge">${escapeHtml(p.badge)}</span>
+            <span class="qp-badge" title="${escapeHtml(p.source || '')}">${escapeHtml(p.badge)}</span>
           </div>
+          <div class="qp-quote" title="${escapeHtml(p.originalEn)}"><span class="qp-quote-text">“${escapeHtml(p.originalEn)}”</span></div>
           <p class="qp-desc">${escapeHtml(p.descZh)}</p>
           <div class="qp-actions">
-            <button type="button" class="qp-btn qp-btn-copy" data-qp-copy="${p.id}">0ms 复制</button>
-            <button type="button" class="qp-btn qp-btn-apply" data-qp-apply="${p.id}">套用翻译</button>
+            <button type="button" class="qp-btn qp-btn-copy" data-qp-copy="${p.id}">${isEn ? 'Copy Verbatim' : '复制原文'}</button>
+            <button type="button" class="qp-btn qp-btn-apply" data-qp-apply="${p.id}">${isEn ? 'Apply' : '套用翻译'}</button>
           </div>
         </article>`
     )
@@ -772,19 +773,23 @@ function wireEvents() {
     renderQuickPresets();
   });
 
-  // Quick Presets: 0ms Copy OR Apply to Current Input!
+  // Quick Presets: Copy REAL Verbatim Original Prompt OR Fuse with Current Input!
   $('#quick-presets-grid')?.addEventListener('click', (e) => {
     const copyBtn = e.target.closest('[data-qp-copy]');
     if (copyBtn) {
       const preset = QUICK_PRESETS.find((p) => p.id === copyBtn.dataset.qpCopy);
       if (!preset) return;
-      const text = state.lang === 'en' ? preset.promptEn : preset.promptZh;
-      copyText(text, `已 0ms 复制「${preset.titleZh}」，直接贴给 AI 即可`);
-      // Also preview it in the main top-right box so user sees what they copied!
+      // Copy verbatim English original by default in English mode, or original + Chinese in ZH mode (Wait: user explicitly asked for ORIGINAL verbatim text!)
+      const text = preset.originalEn;
+      copyText(text, `已复制 @poteto 原文「${preset.badge}」，直接贴给 AI 即可`);
       const outEl = $('#prompt-output');
-      if (outEl) outEl.textContent = text;
+      if (outEl) {
+        outEl.textContent = state.lang === 'en'
+          ? preset.originalEn
+          : `${preset.originalEn}\n\n【中文对照】\n${preset.promptZh}`;
+      }
       const badge = $('#result-speed-badge');
-      if (badge) badge.textContent = `快捷咒语 · 0ms`;
+      if (badge) badge.textContent = `${preset.source || preset.badge} · 原文 0ms`;
       flashResultBox();
       return;
     }

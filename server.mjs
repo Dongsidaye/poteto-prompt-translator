@@ -89,32 +89,45 @@ function buildStreamPrompt(payload) {
 
   if (lang === 'en') {
     return [
-      'Do NOT call any tools or read any files. Act as Lauren Tan (@poteto) Prompt Translator (/no-prose, Reframe, In Your Own Words, Be Empirical / Prove It Works, Subtract Before You Add).',
-      'Translate the plain request below into a crisp, directly copy-pasteable English engineer/designer prompt.',
+      'Do NOT call any tools or read any files.',
+      'You are rewriting a user\'s vague plain request into an authentic Lauren Tan (@poteto / pstack) prompt.',
+      'Follow pstack\'s ACTUAL prompt philosophy (02-poteto-mode.md + /reframe + /sharpen + Prove It Works):',
+      '- Include ONLY the 5 things that belong in a real @poteto prompt (tight, direct, zero ceremony):',
+      '  1. Goal (reframed with exact domain terms of art — replace vague adjectives like "better/cleaner/faster" with real named concepts/patterns).',
+      '  2. Done check (an objective pass/fail condition — never "make it better").',
+      '  3. Proof to show (the exact real output, before/after number, screenshot/video, or failing->passing test you want back — never "build log").',
+      '  4. Real constraints (e.g. "restate in your own words before changing any code", "repro first", "prototype 2–3 options behind a switcher and send screenshots", "delete legacy path in same wave").',
+      '  5. Leave out micromanaging "the how" and leave subjective product choices open to the user.',
+      '- Anti-slop: NO generic buzzwords, NO empty filler, NO preaching, NO markdown code fences, NO emojis. Write like a sharp staff engineer sending one direct message to an agent.',
       depth === 'deep'
-        ? 'Format: 4 concise numbered sections (1. Goal & Non-goals, 2. Concrete Domain Anchors & Constraints, 3. Before Acting: In Your Own Words, 4. Empirical Verification: What Usually Lies). Under 220 words.'
-        : 'Format: 3 ultra-tight numbered sections (1. Goal & Cut List, 2. Concrete Technical Anchors, 3. Empirical Proof). Under 130 words.',
-      'Output ONLY the final prompt text. No preamble, no markdown fences, no emojis.',
-      domain ? `Domain: ${domain}` : '',
-      moves ? `Moves: ${moves}` : '',
-      principles ? `Principles: ${principles}` : '',
-      presetHint ? `User chosen preset focus: ${presetHint}` : '',
-      `Plain request: ${input}`,
+        ? '- Length: ~120–180 words, crisp and specific to the user\'s exact scenario.'
+        : '- Length: ~60–110 words, ultra-sharp and directly pasteable.',
+      domain ? `Domain context: ${domain}` : '',
+      moves ? `Relevant @poteto moves: ${moves}` : '',
+      principles ? `Relevant brainmaxxing principles: ${principles}` : '',
+      presetHint ? `Must incorporate this @poteto move: ${presetHint}` : '',
+      `User plain request: ${input}`,
     ].filter(Boolean).join('\n');
   }
 
   return [
-    '禁止调用任何工具、禁止读取任何文件。你是硅谷 AI 工程师 Lauren Tan（@poteto / 土豆姐）风格的提示词翻译器（信奉 /no-prose、术语重译 Reframe、动手前复述对齐、实证验收 Prove It Works、先减后加）。',
-    '把下面这句大白话直接翻译成可直接复制发给 AI 的高信噪比中文专业指令：把“高级/丝滑/好看/优化一下”等模糊词替换成具体专业术语、硬约束和客观验收标准。',
+    '禁止调用任何工具、禁止读取任何文件。',
+    '你是真正懂 Lauren Tan（@poteto / pstack）一线实战写法的提示词翻译器。你的任务不是把大白话改写成“看起来很专业的空话八股文”，而是按她 pstack 的真实 5 要素（02-poteto-mode.md + /reframe + /sharpen + Prove It Works）把用户这句具体需求翻译成**直接发给 AI 就能精准命中要害**的一段实战指令：',
+    '必须落位以下 5 个真实支点（紧扣用户原话里的具体对象，严禁套用万金油废话）：',
+    '1. 精准目标（/reframe）：把用户原话里的模糊词替换成该场景下真正能改变实现方式的专业概念/具体做法，绝不替用户瞎编无关功能；',
+    '2. 可判定完成线（Done Check）：给出非黑即白的 pass/fail 验收条件（绝不写“更丝滑/更高级/更清晰”这种废话）；',
+    '3. 指定真证据（Prove It Works / Be Empirical）：明确要求 AI 交什么可观测产物（例如：2~3 个可切换原型的实机截图、改前/改后的真实毫秒耗时对比、复现脚本先红后绿输出），拒绝口头宣称或编译通过；',
+    '4. 真实硬约束（按场景只选最致命的 1~2 条）：如“改代码前先用自己的话复述目标与隐含假设”、“先稳定复现再修（repro first）”、“先删冗余/旧兼容再动手”、“先做 2~3 个原型截图对比再拍板”；',
+    '5. 严守 /sharpen 边界：不替 AI 瞎定死具体像素或实现细节（leave the how open），把真正该由人拍板的偏好留给用户决定。',
+    '风格铁律：说人话、直接给最终可复制的实战指令正文（不要开场白、不要标题党、不要空洞术语堆砌、不要代码块、不要 Emoji）。',
     depth === 'deep'
-      ? '结构：用 4 小段清晰编号输出（1. 目标与减法边界 2. 专业术语与硬规格 3. 动手前复述对齐 4. 实证验收标准），控制在 260 字以内。'
-      : '结构：用 3 小段极简编号输出（1. 目标与减法 2. 专业锚点与约束 3. 实证验收），控制在 160 字以内。',
-    '严格只输出最终可直接复制的提示词正文，不要开场白、不要解释、不要代码块、不要 Emoji。',
-    domain ? `领域参考：${domain}` : '',
-    moves ? `建议招式：${moves}` : '',
-    principles ? `参考原则：${principles}` : '',
-    presetHint ? `用户指定套用招式：${presetHint}` : '',
-    `大白话原句：${input}`,
+      ? '篇幅：180~260 字，自然分段，每句话都能直接改变 AI 的执行动作。'
+      : '篇幅：90~150 字，极简锋利，像顶尖工程师直接敲进对话框的一段话。',
+    domain ? `场景参考：${domain}` : '',
+    moves ? `建议融入招式：${moves}` : '',
+    principles ? `关联一手原则：${principles}` : '',
+    presetHint ? `重点融入招式：${presetHint}` : '',
+    `用户大白话：${input}`,
   ].filter(Boolean).join('\n');
 }
 
